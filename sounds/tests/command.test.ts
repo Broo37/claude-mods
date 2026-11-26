@@ -125,9 +125,13 @@ test('leaves unreadable settings alone', async () => {
 test('keeps a bad sounds file aside and starts from defaults', async () => {
   const w = fake()
   w.files.set(P.sounds, '{oops')
-  await startUp(w.io, P, 'p')
+  const { wasBad } = await startUp(w.io, P, 'p')
+  expect(wasBad).toBe(true)
   expect(w.files.get(P.sounds + '.bad')).toBe('{oops')
   expect(soundsIn(w.files)).toEqual(defaults())
+  expect(await runSound(w.io, P, '')).toContain(
+    `sounds.json could not be read, so every moment was reset. Your old copy is ${P.sounds}.bad`,
+  )
 })
 
 test('mute for an hour', async () => {

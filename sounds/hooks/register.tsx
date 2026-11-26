@@ -68,7 +68,8 @@ export const register: Register = on => {
       paths = await setUp($)
       const io = ioOf($, paths)
       const shipped = await io.read(`${$.plugin.root}/scripts/play-sound.ps1`)
-      const { sounds, isHooksStale } = await startUp(io, paths, shipped)
+      const { sounds, isHooksStale, wasBad } = await startUp(io, paths, shipped)
+      if (wasBad) $.ui.toast('sounds.json could not be read, so every sound was reset to off. /sound shows where the old copy is.')
       await followFile($, sounds.enabled)
       if (isHooksStale) $.ui.toast(`Sound hooks out of date: run ! ${syncCommand($)}`)
     } catch {

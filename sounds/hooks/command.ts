@@ -48,7 +48,12 @@ const settingOf = (s: Sounds, key: string) => s.events[key] ?? { on: false, clip
 // changed it. Missing, it is seeded from the old sound lines of settings.json;
 // unreadable, it is kept aside as sounds.json.bad and started afresh.
 export async function loadSounds(io: Io, p: Paths): Promise<Sounds> {
+  return (await loadWhole(io, p)).sounds
+}
+
+async function loadWhole(io: Io, p: Paths): Promise<{ sounds: Sounds; isBad: boolean }> {
   const text = await io.read(p.sounds)
+  let isBad = false
   let sounds: Sounds
   if (text === null) {
     let settings: unknown = {}
@@ -61,10 +66,11 @@ export async function loadSounds(io: Io, p: Paths): Promise<Sounds> {
   } else {
     const parsed = parseSounds(text)
     if (parsed.isBad) await io.write(`${p.sounds}.bad`, text)
+    isBad = parsed.isBad
     sounds = parsed.sounds
   }
   if (showSounds(sounds) !== text) await io.write(p.sounds, showSounds(sounds))
-  return sounds
+  return { sounds, isBad }
 }
 
 const saveSounds = (io: Io, p: Paths, s: Sounds) => io.write(p.sounds, showSounds(s))
@@ -100,9 +106,10 @@ export async function syncSettings(io: Io, p: Paths, s: Sounds): Promise<boolean
 
 // `playerText` is the player the mod ships; null when it couldn't be read, so
 // the copy in place stays.
-export async function startUp(io: Io, p: Paths, playerText: string | null): Promise<{ sounds: Sounds; isHooksStale: boolean }> {
+export async function startUp(io: Io, p: Paths, playerText: string | null): Promise<{ sounds: Sounds; isHooksStale: boolean; wasBad: boolean }> {
   if (playerText !== null && (await io.read(p.player)) !== playerText) await io.write(p.player, playerText)
-  let sounds = await loadSounds(io, p)
+  const whole = await loadWhole(io, p)
+  let sounds = whole.sounds
   // The file is shared: an account that starts after another still brings in
   // its own old clips, for the moments that have none yet.
   let settings: unknown = {}
@@ -119,7 +126,7 @@ export async function startUp(io: Io, p: Paths, playerText: string | null): Prom
   }
   if (isAdopted) await saveSounds(io, p, sounds)
   await syncSettings(io, p, sounds)
-  return { sounds, isHooksStale: await hooksStale(io, p, sounds) }
+  return { sounds, isHooksStale: await hooksStale(io, p, sounds), wasBad: whole.isBad }
 }
 
 // Pages the clips through a 2-4 option question: three and "More clips" while
@@ -173,6 +180,9 @@ async function status(io: Io, p: Paths, s: Sounds): Promise<string> {
         ? `Muted until ${hhmm(s.mutedUntil)}.`
         : 'Sounds are on.',
   ]
+  if (await io.exists(`${p.sounds}.bad`)) {
+    rows.push(`sounds.json could not be read, so every moment was reset. Your old copy is ${p.sounds}.bad (delete it to hide this line).`)
+  }
   if (await io.exists(p.muted)) rows.push('The mute file is there too: /sound unmute removes it.')
   if (io.syncHint !== undefined && (await hooksStale(io, p, s))) rows.push(`The sound hooks of this account are out of date. Run once: ! ${io.syncHint}`)
   const clips = new Set(await clipsIn(io, s.folder))

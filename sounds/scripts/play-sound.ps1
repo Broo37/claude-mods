@@ -26,7 +26,7 @@ if (-not $Force -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'sounds.mu
 
 if (-not [string]::IsNullOrWhiteSpace($Event)) {
   try {
-    $sounds = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'sounds.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    $sounds = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'sounds.json') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
   } catch {
     Stop-Silent 'bad-settings'
   }

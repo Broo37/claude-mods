@@ -64,6 +64,14 @@ Test-Case 'the mute file silences everything' 'skip muted-file' @('-Event', 'fin
 Test-Case 'the mute file silences old lines too' 'skip muted-file' @($a)
 Test-Case 'force plays past the mute file' "play $a" @('-Event', 'finished', '-Force')
 
+# The mod writes sounds.json as UTF-8 with no BOM; a name past ASCII must still be found.
+Remove-Item -LiteralPath (Join-Path $dir 'sounds.muted')
+$cafe = 'caf' + [char]0xE9 + '.mp3'
+Set-Content -LiteralPath (Join-Path $clips $cafe) -Value 'x'
+$json = '{"enabled":true,"mutedUntil":null,"folder":' + (ConvertTo-Json $clips) + ',"events":{"finished":{"on":true,"clip":"' + $cafe + '"}}}'
+[IO.File]::WriteAllText($settings, $json, (New-Object Text.UTF8Encoding $false))
+Test-Case 'finds a clip with an accented name' ('play ' + (Join-Path $clips $cafe)) @('-Event', 'finished')
+
 Remove-Item -Recurse -Force $dir
 if ($failed -gt 0) { Write-Output "$failed player case(s) failed"; exit 1 }
 Write-Output 'all player cases pass'
