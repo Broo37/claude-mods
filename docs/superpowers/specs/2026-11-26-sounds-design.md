@@ -105,8 +105,10 @@ behavior against the Claude Code hooks docs before installing it.
 
 **Mod `sounds`** in this repo, enabled in both accounts:
 
-- `/config` rows: a master "Sounds" on/off, then for each event an on/off row
-  and a clip row that lists the mp3s in the folder.
+- `/config` row: a master "Sounds" on/off. (Per-event rows were dropped while
+  planning: the mod API can't list the folder in a `/config` dropdown, and 62
+  rows would bury the other mods' settings. Per-event on/off and the clip
+  picker live in `/sound`, which pages through the clips.)
 - `/sound mute [30m|1h|...]`, `/sound unmute`, `/sound test <event>`,
   `/sound` (shows what is on, what is muted, and until when).
 - The file is the single source of truth. On load the mod reads the file and
