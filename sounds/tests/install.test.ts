@@ -56,7 +56,7 @@ test('adds a busy moment only when on', () => {
   expect(soundKeys(settings)).toContain('tool-start')
   expect(soundKeys(settings)).not.toContain('file-changed')
   const pre = hooksOf(settings).PreToolUse
-  expect(pre.find(g => g.hooks[0].command?.endsWith('tool-start'))?.matcher).toBeUndefined()
+  expect(pre?.find(g => g.hooks[0]?.command?.endsWith('tool-start'))?.matcher).toBeUndefined()
 })
 
 test('converts old lines and keeps their matchers', () => {
@@ -88,7 +88,7 @@ test('an old line with no matcher maps to the only moment on its hook', () => {
 
 test('keeps the safety hooks untouched', () => {
   const { settings } = rewriteHooks(MAIN(), defaults(), PLAYER)
-  expect(hooksOf(settings).PreToolUse.slice(0, 2)).toEqual([GATE, RG])
+  expect(hooksOf(settings).PreToolUse?.slice(0, 2)).toEqual([GATE, RG])
   expect((settings as { model: string }).model).toBe('opus')
 })
 
@@ -96,7 +96,7 @@ test('keeps a sibling hook in the same group', () => {
   const sibling = { type: 'command', command: 'echo hi' }
   const input = { hooks: { Stop: [{ hooks: [sibling, old('hutao-yahoo.mp3')] }] } }
   const { settings } = rewriteHooks(input, defaults(), PLAYER)
-  expect(hooksOf(settings).Stop[0]).toEqual({ hooks: [sibling] })
+  expect(hooksOf(settings).Stop?.[0]).toEqual({ hooks: [sibling] })
   expect(hooksOf(settings).Stop).toHaveLength(2)
 })
 
@@ -106,7 +106,7 @@ test('leaves an unknown play-sound line alone', () => {
   const input = { hooks: { PostToolUse: [odd], Stop: [unknown] } }
   const { settings } = rewriteHooks(input, defaults(), PLAYER)
   expect(hooksOf(settings).PostToolUse).toEqual([odd])
-  expect(hooksOf(settings).Stop[0]).toEqual(unknown)
+  expect(hooksOf(settings).Stop?.[0]).toEqual(unknown)
 })
 
 test('second run changes nothing', () => {

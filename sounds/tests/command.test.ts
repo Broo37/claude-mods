@@ -1,0 +1,199 @@
+import { expect, test } from 'claude-code/testing'
+
+import { pathsOf, pickClip, runSound, startUp } from '../hooks/command'
+import type { Io } from '../hooks/command'
+import { parseSounds, showSounds, defaults, withEvent } from '../hooks/settings-file'
+
+const NOW = new Date(2026, 10, 26, 14, 0).getTime()
+const P = pathsOf('C:\\Users\\admin', 'C:\\Users\\admin\\.claude')
+const CLIPS = 'D:\\Media\\Music\\notification'
+
+const fake = (answers: string[] = []) => {
+  const files = new Map<string, string>()
+  const played: string[] = []
+  const asked: string[][] = []
+  const io: Io = {
+    read: async path => files.get(path) ?? null,
+    write: async (path, text) => void files.set(path, text),
+    exists: async path => files.has(path),
+    remove: async path => void files.delete(path),
+    list: async dir => [...files.keys()].filter(f => f.startsWith(dir + '\\')).map(f => f.slice(dir.length + 1)),
+    now: () => NOW,
+    ask: async (_q, options) => {
+      asked.push([...options])
+      const a = answers.shift()
+      if (a === undefined) throw new Error('dismissed')
+      return a
+    },
+    play: async key => void played.push(key),
+  }
+  for (const c of ['bruh.mp3', 'hutao-yahoo.mp3', 'akh.mp3']) files.set(`${CLIPS}\\${c}`, 'x')
+  return { io, files, played, asked }
+}
+
+const soundsIn = (files: Map<string, string>) => parseSounds(files.get(P.sounds) ?? null).sounds
+
+const OLD_SETTINGS = JSON.stringify({
+  model: 'opus',
+  hooks: {
+    Stop: [{ hooks: [{ type: 'command', command: `& "${P.player}" "${CLIPS}\\hutao-yahoo.mp3"`, shell: 'powershell', async: true }] }],
+    PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'python guard.py' }] }],
+  },
+})
+
+test('seeds the file from old lines on first start', async () => {
+  const w = fake()
+  w.files.set(P.settings, OLD_SETTINGS)
+  await startUp(w.io, P, 'player text')
+  const s = soundsIn(w.files)
+  expect(s.events.finished).toEqual({ on: true, clip: 'hutao-yahoo.mp3' })
+  expect(s.folder).toBe(CLIPS)
+  expect(w.files.get(P.player)).toBe('player text')
+})
+
+test('writes settings only when the sound lines change', async () => {
+  const w = fake()
+  w.files.set(P.settings, OLD_SETTINGS)
+  await startUp(w.io, P, 'player text')
+  const first = w.files.get(P.settings)
+  expect(first).toContain('-Event finished')
+  expect(first).toContain('python guard.py')
+  let writes = 0
+  const counting: Io = { ...w.io, write: async (path, text) => { if (path === P.settings) writes++; w.files.set(path, text) } }
+  await startUp(counting, P, 'player text')
+  expect(writes).toBe(0)
+})
+
+test('backs up settings once', async () => {
+  const w = fake()
+  w.files.set(P.settings, OLD_SETTINGS)
+  await startUp(w.io, P, 'p')
+  expect(w.files.get(P.backup)).toBe(OLD_SETTINGS)
+  await runSound(w.io, P, 'on file-changed')
+  expect(w.files.get(P.backup)).toBe(OLD_SETTINGS)
+})
+
+test('leaves unreadable settings alone', async () => {
+  const w = fake()
+  w.files.set(P.settings, '{ broken')
+  await startUp(w.io, P, 'p')
+  expect(w.files.get(P.settings)).toBe('{ broken')
+})
+
+test('keeps a bad sounds file aside and starts from defaults', async () => {
+  const w = fake()
+  w.files.set(P.sounds, '{oops')
+  await startUp(w.io, P, 'p')
+  expect(w.files.get(P.sounds + '.bad')).toBe('{oops')
+  expect(soundsIn(w.files)).toEqual(defaults())
+})
+
+test('mute for an hour', async () => {
+  const w = fake()
+  expect(await runSound(w.io, P, 'mute 1h')).toBe('Muted until 15:00.')
+  expect(soundsIn(w.files).mutedUntil).toBe(NOW + 3_600_000)
+  expect(await runSound(w.io, P, 'mute soon')).toBe('Say /sound mute, or /sound mute 30m, 1h or 2h30m.')
+  expect(await runSound(w.io, P, 'mute')).toBe('Sounds are off. /sound unmute turns them back on.')
+  expect(soundsIn(w.files).enabled).toBe(false)
+})
+
+test('unmute clears the mute file', async () => {
+  const w = fake()
+  w.files.set(P.muted, '')
+  await runSound(w.io, P, 'mute 1h')
+  expect(await runSound(w.io, P, 'unmute')).toBe('Sounds are back on.')
+  expect(w.files.has(P.muted)).toBe(false)
+  expect(soundsIn(w.files)).toMatchObject({ enabled: true, mutedUntil: null })
+})
+
+test('busy on rewrites settings and says next session', async () => {
+  const w = fake()
+  w.files.set(P.settings, '{}')
+  w.files.set(P.sounds, showSounds(withEvent(defaults(), 'tool-start', { clip: 'akh.mp3' })))
+  expect(await runSound(w.io, P, 'on tool-start')).toBe('"Any tool starts" is on. It starts playing from your next session.')
+  expect(w.files.get(P.settings)).toContain('-Event tool-start')
+  expect(await runSound(w.io, P, 'off tool-start')).toBe('"Any tool starts" is off.')
+  expect(w.files.get(P.settings)).not.toContain('-Event tool-start')
+})
+
+test('turning on a moment with no clip points to the picker', async () => {
+  const w = fake()
+  expect(await runSound(w.io, P, 'on compact-done')).toBe('"Compacting done" is on, but has no clip yet: /sound pick compact-done')
+})
+
+test('unknown moment points to /sound list', async () => {
+  const w = fake()
+  expect(await runSound(w.io, P, 'on nope')).toBe('No moment called "nope". /sound list shows them all.')
+  expect(await runSound(w.io, P, 'pick')).toBe('No moment called "". /sound list shows them all.')
+})
+
+test('pick pages through clips', async () => {
+  const clips = ['a.mp3', 'b.mp3', 'c.mp3', 'd.mp3', 'e.mp3', 'f.mp3', 'g.mp3']
+  const asked: string[][] = []
+  const answers = ['More clips', 'f.mp3']
+  const got = await pickClip(async (_q, options) => (asked.push([...options]), answers.shift() ?? ''), 'Turn finished', clips)
+  expect(got).toBe('f.mp3')
+  expect(asked).toEqual([
+    ['a.mp3', 'b.mp3', 'c.mp3', 'More clips'],
+    ['d.mp3', 'e.mp3', 'f.mp3', 'g.mp3'],
+  ])
+})
+
+test('pick takes a typed clip name, and nothing when dismissed', async () => {
+  const clips = ['a.mp3', 'b.mp3', 'c.mp3']
+  expect(await pickClip(async () => 'b', 'x', clips)).toBe('b.mp3')
+  expect(await pickClip(async () => 'zzz', 'x', clips)).toBeNull()
+  expect(await pickClip(async () => { throw new Error('dismissed') }, 'x', clips)).toBeNull()
+  expect(await pickClip(async (_q, o) => o[0] ?? '', 'x', ['only.mp3'])).toBe('only.mp3')
+})
+
+test('pick sets the clip and turns the moment on', async () => {
+  const w = fake(['bruh.mp3'])
+  w.files.set(P.sounds, showSounds({ ...defaults(), folder: CLIPS }))
+  expect(await runSound(w.io, P, 'pick finished')).toBe('"Turn finished" now plays bruh.mp3.')
+  expect(soundsIn(w.files).events.finished).toEqual({ on: true, clip: 'bruh.mp3' })
+  expect(w.asked[0]).toEqual(['akh.mp3', 'bruh.mp3', 'hutao-yahoo.mp3'])
+})
+
+test('set checks the clip exists', async () => {
+  const w = fake()
+  w.files.set(P.sounds, showSounds({ ...defaults(), folder: CLIPS }))
+  expect(await runSound(w.io, P, 'set idle akh.mp3')).toBe('"Waiting for you, or signed in" now plays akh.mp3.')
+  expect(await runSound(w.io, P, 'set idle gone.mp3')).toBe(`No clip called gone.mp3 in ${CLIPS}.`)
+})
+
+test('test plays the moment', async () => {
+  const w = fake()
+  w.files.set(P.sounds, showSounds(withEvent({ ...defaults(), folder: CLIPS }, 'finished', { clip: 'bruh.mp3' })))
+  expect(await runSound(w.io, P, 'test finished')).toBe('Playing bruh.mp3.')
+  expect(w.played).toEqual(['finished'])
+  expect(await runSound(w.io, P, 'test idle')).toBe('"Waiting for you, or signed in" has no clip yet: /sound pick idle')
+})
+
+test('marks a missing clip', async () => {
+  const w = fake()
+  let s = withEvent({ ...defaults(), folder: CLIPS }, 'finished', { on: true, clip: 'bruh.mp3' })
+  s = withEvent(s, 'idle', { on: true, clip: 'gone.mp3' })
+  w.files.set(P.sounds, showSounds(s))
+  expect(await runSound(w.io, P, '')).toBe(
+    ['Sounds are on.', '● finished · bruh.mp3', '● idle · gone.mp3 (missing)'].join('\n'),
+  )
+})
+
+test('status says when muted and when the mute file is there', async () => {
+  const w = fake()
+  w.files.set(P.sounds, showSounds({ ...defaults(), mutedUntil: NOW + 1_800_000 }))
+  w.files.set(P.muted, '')
+  expect(await runSound(w.io, P, '')).toBe(
+    ['Muted until 14:30.', 'The mute file is there too: /sound unmute removes it.', 'No moment is on. /sound list shows them all.'].join('\n'),
+  )
+})
+
+test('list shows all 31 moments', async () => {
+  const w = fake()
+  const text = await runSound(w.io, P, 'list')
+  const rows = text.split('\n')
+  expect(rows).toHaveLength(31)
+  expect(rows[0]).toBe('○ question · Claude asks you a question · no clip')
+  expect(rows[30]).toBe('○ message-shown · A message is shown · no clip · busy')
+})

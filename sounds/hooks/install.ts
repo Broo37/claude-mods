@@ -34,7 +34,7 @@ function ownerOf(hook: string, matcher: unknown, line: Hook): { event: SoundEven
   if (!command.includes('play-sound.ps1')) return undefined
   const byEvent = EVENT_LINE.exec(command)
   if (byEvent) {
-    const event = eventOf(byEvent[1])
+    const event = eventOf(byEvent[1] ?? '')
     return event && event.hook === hook ? { event } : undefined
   }
   const byPath = PATH_LINE.exec(command)
