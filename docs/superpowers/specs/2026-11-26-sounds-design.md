@@ -13,6 +13,8 @@ to silence Claude was to close it. A stopgap mute file was added on 2026-11-26.
 - Turn each of the 10 sound events on or off.
 - Pick the clip for each event from the clips in the folder.
 - Changes take effect at once, in sessions already open, on both accounts.
+- Offer a sound on every hook moment Claude Code has where a sound makes
+  sense, not only the 10 in use today (added 2026-11-26).
 
 ## Non-goals
 
@@ -75,6 +77,31 @@ background. A path argument still works, so old hook lines keep playing.
 argument, from the clip path to the event name. The personal account gets the
 7 events it is missing, so both accounts match. Matchers stay as they are. No
 other hook line is touched.
+
+**All possible moments.** The installed Claude Code (read from the binary on
+2026-11-26) has 34 hook events. They fall in three groups:
+
+- *Calm* (fire now and then): installed in both accounts up front, off and
+  with no clip until picked, so switching one on works at once.
+  UserPromptSubmit, UserPromptExpansion, SessionStart, SessionEnd, Stop,
+  StopFailure, Notification, PermissionRequest, PermissionDenied,
+  SubagentStart, SubagentStop, PreCompact, PostCompact, PreModelSwitch,
+  PostModelSwitch, TeammateIdle, TaskCreated, TaskCompleted, Elicitation,
+  ElicitationResult, InstructionsLoaded, CwdChanged, DirectoryAdded, plus the
+  existing narrowed rows (question = PreToolUse on AskUserQuestion,
+  command-failed = PostToolUseFailure on Bash|PowerShell).
+- *Busy* (fire on every tool call or file change): PreToolUse, PostToolUse,
+  PostToolUseFailure (any tool), PostToolBatch, FileChanged, MessageDisplay.
+  Each starts a PowerShell process per firing, which this machine can't spare,
+  so their hook line is added only when switched on, and removed when switched
+  off. The row says the change applies from the next session.
+- *Never offered*: WorktreeCreate and WorktreeRemove (a hook there takes over
+  the worktree step), ConfigChange (fires on the mod's own writes and can
+  block a change), Setup and PreSkillShellCommand (maintenance or gate hooks).
+
+Each calm event also gets its matchers left open; narrowed variants beyond the
+two above are out of scope for now. The builder confirms each event's
+behavior against the Claude Code hooks docs before installing it.
 
 **Mod `sounds`** in this repo, enabled in both accounts:
 
