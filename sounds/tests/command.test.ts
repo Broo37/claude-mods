@@ -51,6 +51,24 @@ test('seeds the file from old lines on first start', async () => {
   expect(w.files.get(P.player)).toBe('player text')
 })
 
+test('an account started second still brings its old clips in', async () => {
+  const w = fake()
+  w.files.set(P.sounds, showSounds(withEvent({ ...defaults(), folder: CLIPS }, 'idle', { on: true, clip: 'akh.mp3' })))
+  w.files.set(P.settings, OLD_SETTINGS)
+  await startUp(w.io, P, 'p')
+  const s = soundsIn(w.files)
+  expect(s.events.finished).toEqual({ on: true, clip: 'hutao-yahoo.mp3' })
+  expect(s.events.idle).toEqual({ on: true, clip: 'akh.mp3' })
+})
+
+test('an old line never overrides a clip already picked', async () => {
+  const w = fake()
+  w.files.set(P.sounds, showSounds(withEvent({ ...defaults(), folder: CLIPS }, 'finished', { on: false, clip: 'bruh.mp3' })))
+  w.files.set(P.settings, OLD_SETTINGS)
+  await startUp(w.io, P, 'p')
+  expect(soundsIn(w.files).events.finished).toEqual({ on: false, clip: 'bruh.mp3' })
+})
+
 test('writes settings only when the sound lines change', async () => {
   const w = fake()
   w.files.set(P.settings, OLD_SETTINGS)

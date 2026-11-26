@@ -85,7 +85,22 @@ export async function syncSettings(io: Io, p: Paths, s: Sounds): Promise<boolean
 // the copy in place stays.
 export async function startUp(io: Io, p: Paths, playerText: string | null): Promise<Sounds> {
   if (playerText !== null && (await io.read(p.player)) !== playerText) await io.write(p.player, playerText)
-  const sounds = await loadSounds(io, p)
+  let sounds = await loadSounds(io, p)
+  // The file is shared: an account that starts after another still brings in
+  // its own old clips, for the moments that have none yet.
+  let settings: unknown = {}
+  try {
+    settings = JSON.parse((await io.read(p.settings)) ?? '{}')
+  } catch {
+    settings = {}
+  }
+  let isAdopted = false
+  for (const [key, { clip }] of Object.entries(oldLines(settings))) {
+    if (settingOf(sounds, key).clip !== '') continue
+    sounds = withEvent(sounds, key, { on: true, clip })
+    isAdopted = true
+  }
+  if (isAdopted) await saveSounds(io, p, sounds)
   await syncSettings(io, p, sounds)
   return sounds
 }

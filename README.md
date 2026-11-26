@@ -1,6 +1,6 @@
 # claude-mods
 
-Mods for [Claude Code](https://claude.com/claude-code): plugins of function hooks that change how a session looks and behaves. There are thirteen. Install the ones you want, then find each one's card in the [cheat sheet](#cheat-sheet). Each installs on its own except two: `confetti` needs `clean-view`, and `deck` needs `clean-view`, `status-band` and `tool-waterfall`.
+Mods for [Claude Code](https://claude.com/claude-code): plugins of function hooks that change how a session looks and behaves. There are fourteen. Install the ones you want, then find each one's card in the [cheat sheet](#cheat-sheet). Each installs on its own except two: `confetti` needs `clean-view`, and `deck` needs `clean-view`, `status-band` and `tool-waterfall`.
 
 | Mod | In one line |
 | --- | --- |
@@ -17,6 +17,7 @@ Mods for [Claude Code](https://claude.com/claude-code): plugins of function hook
 | [`peer-box`](#-peer-box) | A light blue box around messages from your other Claude sessions, a quiet one around tool calls |
 | [`spinner`](#-spinner) | The working line as an animation, with your own wording |
 | [`rainbow-prompt`](#-rainbow-prompt) | Colors the prompt as you type, and secrets in red |
+| [`sounds`](#-sounds) | Mute, switch and pick every notification sound with /sound |
 
 ## Install
 
@@ -145,6 +146,17 @@ Each card covers one mod: what it does, what to type and what you can set. Setti
 
 - **What:** colors the prompt box as you type: ticket ids, paths, links and your rainbow words. Anything that looks like a secret, such as a key or a token, turns red before you send it.
 - **Set:** `words`: the words painted in rainbow, with commas between them (`ultrathink` by default).
+
+### 🔔 `sounds`
+
+- **What:** every notification sound from one place, for both your accounts. Your sound hooks keep firing, but each one now asks one shared file, `~/.claude/hooks/sounds.json`, whether to play and which clip. A change counts at once, even in sessions already open. 31 moments can have a sound: the turn finishing, a question, a permission prompt, a message sent, compacting, a model switch and more. Six busy ones, such as any tool starting, fire on every call, so they start from your next session.
+- **Type:**
+  - `/sound`: what's on and whether you're muted. `/sound list`: all 31 moments.
+  - `/sound mute` until you unmute, or `/sound mute 30m`, `1h`, `2h30m` for a meeting. `/sound unmute`.
+  - `/sound on <moment>`, `/sound off <moment>`.
+  - `/sound pick <moment>` asks which clip, three at a time. `/sound set <moment> <clip>`, `/sound test <moment>`.
+- **Set:** `Sounds` (on): the master switch, the same as `/sound mute` and `/sound unmute`.
+- **Leaves alone:** every hook that isn't a sound. Its first change to `settings.json` is backed up as `settings.json.sounds-backup`. A file named `sounds.muted` next to the player still mutes everything.
 
 ## Clean View
 
