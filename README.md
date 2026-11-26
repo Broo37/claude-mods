@@ -156,7 +156,13 @@ Each card covers one mod: what it does, what to type and what you can set. Setti
   - `/sound on <moment>`, `/sound off <moment>`.
   - `/sound pick <moment>` asks which clip, three at a time. `/sound set <moment> <clip>`, `/sound test <moment>`.
 - **Set:** `Sounds` (on): the master switch, the same as `/sound mute` and `/sound unmute`.
-- **Leaves alone:** every hook that isn't a sound. Its first change to `settings.json` is backed up as `settings.json.sounds-backup`. A file named `sounds.muted` next to the player still mutes everything.
+- **Hook lines:** Claude Code doesn't let a mod write `settings.json`, so the sound lines there go in with a script you run once, and again after turning a busy moment on or off. `/sound` tells you when they're out of date:
+
+  ```
+  bun sounds/scripts/sync-hooks.ts
+  ```
+
+  It changes only lines that call the player, in both accounts, and backs each file up first as `settings.json.sounds-backup`. A file named `sounds.muted` next to the player still mutes everything.
 
 ## Clean View
 

@@ -34,7 +34,11 @@ const ioOf = ($: EngineInterface, p: Paths): Io => ({
         timeoutMs: 15_000,
       })
       .then(() => undefined),
+  // The engine refuses a mod's write to settings.json: the script does it.
+  syncHint: syncCommand($),
 })
+
+const syncCommand = ($: EngineInterface) => `bun "${$.plugin.root.replace(/\//g, '\\')}\\scripts\\sync-hooks.ts"`
 
 // The master row of /config: `<plugin>.enabled`, keyed `sounds@inline.enabled`
 // for a mod loaded from a folder.
@@ -64,8 +68,9 @@ export const register: Register = on => {
       paths = await setUp($)
       const io = ioOf($, paths)
       const shipped = await io.read(`${$.plugin.root}/scripts/play-sound.ps1`)
-      const sounds = await startUp(io, paths, shipped)
+      const { sounds, isHooksStale } = await startUp(io, paths, shipped)
       await followFile($, sounds.enabled)
+      if (isHooksStale) $.ui.toast(`Sound hooks out of date: run ! ${syncCommand($)}`)
     } catch {
       // A start that fails leaves the sounds as they were; /sound says the rest.
     }

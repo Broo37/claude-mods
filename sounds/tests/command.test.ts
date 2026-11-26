@@ -51,6 +51,30 @@ test('seeds the file from old lines on first start', async () => {
   expect(w.files.get(P.player)).toBe('player text')
 })
 
+const SYNC = 'bun "C:\\mods\\sounds\\scripts\\sync-hooks.ts"'
+
+test('a mod start leaves settings alone and says the hooks are out of date', async () => {
+  const w = fake()
+  w.files.set(P.settings, OLD_SETTINGS)
+  const io: Io = { ...w.io, syncHint: SYNC }
+  const { isHooksStale } = await startUp(io, P, 'p')
+  expect(isHooksStale).toBe(true)
+  expect(w.files.get(P.settings)).toBe(OLD_SETTINGS)
+  expect(w.files.has(P.backup)).toBe(false)
+  expect(await runSound(io, P, '')).toContain(`The sound hooks of this account are out of date. Run once: ! ${SYNC}`)
+})
+
+test('a busy moment from the mod says to run the sync', async () => {
+  const w = fake()
+  w.files.set(P.settings, '{}')
+  w.files.set(P.sounds, showSounds(withEvent(defaults(), 'tool-start', { clip: 'akh.mp3' })))
+  const io: Io = { ...w.io, syncHint: SYNC }
+  expect(await runSound(io, P, 'on tool-start')).toBe(
+    `"Any tool starts" is on. Its hook goes in with: ! ${SYNC} — then it plays from your next session.`,
+  )
+  expect(w.files.get(P.settings)).toBe('{}')
+})
+
 test('an account started second still brings its old clips in', async () => {
   const w = fake()
   w.files.set(P.sounds, showSounds(withEvent({ ...defaults(), folder: CLIPS }, 'idle', { on: true, clip: 'akh.mp3' })))
