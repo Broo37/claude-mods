@@ -14,8 +14,9 @@ import { sampleView } from './sample'
 // lays it (header, then each panel of the Panels option, in its order, under
 // its track), each panel lent by its own mod's builder from sample data: the
 // plan by clean-view, the limits and the sessions by status-band, the timeline
-// by tool-waterfall. With Motion on the train runs its trip down the tracks
-// and the spur at the Deck's pace (train.ts); off, the tracks are still rules.
+// by tool-waterfall. With Motion on the tracks are the track module's cells
+// (train.ts), and while a configured panel moves on its own the train runs its
+// trip down them and the spur at the Deck's pace; off, the tracks are still rules.
 
 /**
  * Claude Code's dark theme, for the theme keys the Deck and its panels draw in
@@ -110,30 +111,47 @@ const runCells = (runs: readonly DeckRun[]): Cell[] =>
 
 const showsMotion = (values: Values) => values.motion !== false
 
-type Pane = { panels: DeckPanel[]; phase: number | null; starts: Record<string, number>; cycle: number }
+/** The panels the Panels option asks for, in its order, as the Deck is lent them. */
+const lentFor = (values: Values, now: number) => {
+  const lent = samplePanels(now, 0)
+  return panelsFrom(values.panels).flatMap(id => lent.filter(panel => panel.id === id))
+}
+
+// The trains run while a panel the Deck was lent moves on its own (the sample's
+// job and turn run), as register.tsx decides it: only the panels configured.
+const isMovingFor = (values: Values, now: number) => showsMotion(values) && lentFor(values, now).some(panel => panel.isLive === true)
+
+/**
+ * The pane for these values: its panels in order; whether its tracks are the
+ * track module (Motion on) or still rules; and the train's step on its trip,
+ * null while it stands.
+ */
+type Pane = { panels: DeckPanel[]; isMotion: boolean; phase: number | null; starts: Record<string, number>; cycle: number }
 
 /** What the pane shows for these values, that long in: its panels in order, and the train's trip. */
 function paneOf(values: Values, elapsedMs: number, now: number): Pane {
-  const lent = samplePanels(now, 0)
-  const shown = panelsFrom(values.panels).flatMap(id => lent.filter(panel => panel.id === id && (panel.rows.length > 0 || isRoute(panel))))
-  // The trains run while a panel moves on its own (the sample's job and turn run).
-  const isMoving = showsMotion(values) && lent.some(panel => panel.isLive === true)
+  const lent = lentFor(values, now)
+  const shown = lent.filter(panel => panel.rows.length > 0 || isRoute(panel))
+  const isMoving = isMovingFor(values, now)
   const trip = tripOf(
     shown.flatMap(panel => [
       { key: `track-${panel.id}`, lap: WIDTH + 2 },
       ...(routeOf(panel.stops ?? [], panel.phase ?? 'working', WIDTH).some(row => row.kind === 'spur') ? [{ key: 'spur', lap: SPUR_ROWS + 2 }] : []),
     ]),
   )
-  return { panels: shown, phase: isMoving ? Math.floor(Math.max(0, elapsedMs) / STEP_MS) : null, starts: trip.starts, cycle: trip.cycle }
+  return { panels: shown, isMotion: showsMotion(values), phase: isMoving ? Math.floor(Math.max(0, elapsedMs) / STEP_MS) : null, starts: trip.starts, cycle: trip.cycle }
 }
 
-/** A panel's track: a still rule, or the track module's cells with the train on its leg. */
+/**
+ * A panel's track: a still rule with Motion off; with it on, the track
+ * module's cells, standing still or with the train on its leg.
+ */
 function trackRow(panel: DeckPanel, pane: Pane): Cell[] {
   const label = trackLabel(panel)
   const right = isRoute(panel) ? '' : panel.right
   const ink = isRoute(panel) ? INK.route : INK.here
-  if (pane.phase === null) return runCells(trackOf(label, right, WIDTH, { color: ink, isBold: true }))
-  const head = headOf(pane.phase, pane.starts[`track-${panel.id}`] ?? 0, pane.cycle)
+  if (!pane.isMotion) return runCells(trackOf(label, right, WIDTH, { color: ink, isBold: true }))
+  const head = pane.phase === null ? -1 : headOf(pane.phase, pane.starts[`track-${panel.id}`] ?? 0, pane.cycle)
   const lap = WIDTH + 2
   return trackCells(label, right, WIDTH, WIDTH).map((cell, at): Cell => {
     const train = cell.part === 'line' && head >= 0 && head < lap ? (at === head ? '●' : at === head - 1 ? '•' : undefined) : undefined
@@ -143,12 +161,12 @@ function trackRow(panel: DeckPanel, pane: Pane): Cell[] {
   })
 }
 
-/** The spur's rows: the line, and beside it the train when its leg comes. */
+/** The spur's rows: the line and, with Motion on (the spur module), beside it the train when its leg comes. */
 function spurRows(pane: Pane): Cell[][] {
   const head = pane.phase === null ? -2 : headOf(pane.phase, pane.starts.spur ?? 0, pane.cycle)
   return Array.from({ length: SPUR_ROWS }, (_, row): Cell[] => [
     ['┃', inkOf(INK.route)],
-    ...(pane.phase === null ? [] : [row === head ? (['●', inkOf(INK.train), { bold: true }] as Cell) : row === head - 1 ? (['•', inkOf(INK.train)] as Cell) : ([' ', TEXT] as Cell)]),
+    ...(!pane.isMotion ? [] : [row === head ? (['●', inkOf(INK.train), { bold: true }] as Cell) : row === head - 1 ? (['•', inkOf(INK.train)] as Cell) : ([' ', TEXT] as Cell)]),
   ])
 }
 
@@ -193,7 +211,7 @@ export const deckPreview: RowsPreview = {
     values.openOnStart === false
       ? 'Open at start off: the Deck waits for /deck.'
       : 'Open at start on: the Deck opens in the side pane when a session starts; /deck closes it.',
-  frameMs: values => (showsMotion(values) ? STEP_MS : null),
+  frameMs: values => (isMovingFor(values, Date.now()) ? STEP_MS : null),
   inline: strip,
   bigger: { title: 'deck', at: full },
 }

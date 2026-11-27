@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
-import { PANELS } from '../../deck/hooks/frame'
-import { STEP_MS } from '../../deck/hooks/train'
+import { INK, PANELS } from '../../deck/hooks/frame'
+import { STEP_MS, trackCells } from '../../deck/hooks/train'
 import { PREVIEWS } from '../src/mods/previews'
 import type { Rows } from '../src/mods/previews/cells'
 import { isCssColor, textOf } from '../src/mods/previews/cells'
@@ -88,4 +88,27 @@ test('keyed by mod name, reading its three options', () => {
   expect(PREVIEWS.get('deck')).toBe(deckPreview)
   expect([...deckPreview.options].sort()).toEqual(['motion', 'openOnStart', 'panels'])
   expect([...PREVIEWS.keys()].sort()).toEqual(['clawd-mods', 'deck', 'rainbow-prompt', 'spinner', 'status-band'])
+})
+
+test('the train runs only when a configured panel moves, as the terminal decides it', () => {
+  // limits and sessions never move on their own: with Motion on the terminal
+  // draws its track module standing still (deck/hooks/register.tsx, track.tsx).
+  const values = { panels: 'limits,sessions', motion: true }
+  expect(deckPreview.frameMs(values)).toBeNull()
+  const still = bigger(values)
+  for (const step of [0, 5, 20, 40, 60, 90]) {
+    const frame = bigger(values, step * STEP_MS)
+    expect(hasTrain(frame)).toBe(false)
+    expect(same(frame, still)).toBe(true)
+  }
+  // Its tracks are the track module's cells, idle: the label and its gaps in the label's ink, bold.
+  const limits = samplePanels(NOW, 0).find(panel => panel.id === 'limits')!
+  const want = trackCells(trackLabel(limits), limits.right, 36, 36)
+  const row = still.find(r => textOf(r).includes(trackLabel(limits)))!.slice(2)
+  expect(textOf(row)).toBe(want.map(cell => cell.ch).join(''))
+  const inks = { line: THEME[INK.route], label: THEME[INK.here], right: THEME[INK.ahead] }
+  expect(row.map(([, color]) => color)).toEqual(want.map(cell => inks[cell.part]))
+  expect(row.map(([, , look]) => look?.bold === true)).toEqual(want.map(cell => cell.part === 'label'))
+  // A moving panel among them starts the train again.
+  expect(deckPreview.frameMs({ panels: 'limits,timeline', motion: true })).toBe(STEP_MS)
 })
