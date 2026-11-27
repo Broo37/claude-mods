@@ -34,6 +34,10 @@ export function previewAt(style: unknown, format: unknown, elapsedMs: number): {
 
 export const spinnerPreview = {
   mod: 'spinner',
+  /** The mod's options the preview reads: the animation and the wording. */
+  options: { style: 'style', format: 'format' },
+  /** The wording's color: the mod draws it in Claude's color. */
+  textColor: css(CLAUDE_ORANGE),
   /** Every style there is, in the mod's order: the gallery. */
   styles: [...LOOKS.keys()],
   /** How long a frame of the style stays. */

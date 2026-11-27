@@ -74,4 +74,6 @@ test('the registry has a preview for spinner only, keyed by mod name', () => {
   expect(spinnerPreview.styles).toEqual([...LOOKS.keys()])
   expect(spinnerPreview.frameMs('rainbow')).toBe(RAINBOW.frameMs)
   expect(spinnerPreview.frameMs('nope')).toBe(EQUALIZER.frameMs)
+  expect(spinnerPreview.options).toEqual({ style: 'style', format: 'format' })
+  expect(spinnerPreview.textColor).toBe(orange)
 })

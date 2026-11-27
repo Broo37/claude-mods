@@ -322,6 +322,7 @@ function showTab(t: Tab) {
   }
   $('sounds-pane').hidden = t !== 'sounds'
   $('mods-pane').hidden = t !== 'mods'
+  if (t === 'mods') mods.wake()
 }
 
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {

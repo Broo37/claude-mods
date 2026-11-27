@@ -1,4 +1,5 @@
 import type { AccountId, ApplyResult, ModsApi, ModsView, ReviewResult, Snapshot } from './api'
+import { previewBlock, previewLoop } from './mods-preview'
 import type { ModSpec, OptionSpec } from './mods/catalog'
 import { loadMods } from './startup'
 
@@ -42,6 +43,9 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
   const body = $('review-body')
   const applyButton = $<HTMLButtonElement>('review-apply')
   const accountButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-account]')]
+  const pane = $('mods-pane')
+  // One animation loop for every preview, stopped while the window or the tab is hidden.
+  const loop = previewLoop(() => !document.hidden && !pane.hidden)
 
   let view: ModsView | null = null
   let isLoaded = false
@@ -75,6 +79,7 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
     if (spec.type === 'boolean') {
       const input = el('input', { type: 'checkbox', checked: value === true, disabled: isOff })
       input.setAttribute('aria-label', label)
+      input.dataset.option = option
       input.addEventListener('change', () => void stage(mod.name, option, input.checked))
       return el('label', { class: 'switch' }, input, el('span', { class: 'track' }, el('span', { class: 'knob' })))
     }
@@ -84,6 +89,7 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
       // A value the file holds that is no longer a choice still shows.
       if (typeof value === 'string' && !spec.options.includes(value)) select.prepend(el('option', { value, textContent: `${value} (not a choice)`, selected: true, disabled: true }))
       select.setAttribute('aria-label', label)
+      select.dataset.option = option
       select.addEventListener('change', () => void stage(mod.name, option, select.value))
       return select
     }
@@ -92,6 +98,7 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
       if (spec.min !== undefined) input.min = String(spec.min)
       if (spec.max !== undefined) input.max = String(spec.max)
       input.setAttribute('aria-label', label)
+      input.dataset.option = option
       input.addEventListener('change', () => {
         const n = input.valueAsNumber
         const fits = Number.isFinite(n) && (spec.min === undefined || n >= spec.min) && (spec.max === undefined || n <= spec.max)
@@ -103,6 +110,7 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
     }
     const input = el('input', { type: 'text', value: typeof value === 'string' ? value : '', disabled: isOff, class: 'text', spellcheck: false })
     input.setAttribute('aria-label', label)
+    input.dataset.option = option
     input.addEventListener('change', () => void stage(mod.name, option, input.value))
     input.addEventListener('keydown', e => {
       if (e.key === 'Enter') input.blur()
@@ -139,6 +147,14 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
       ...rows,
     )
     node.dataset.mod = mod.name
+    // A preview reads the options as their controls show them (what Apply would write).
+    const read = (option: string) => {
+      const control = node.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-option="${CSS.escape(option)}"]`)
+      if (control !== null) return control instanceof HTMLInputElement && control.type === 'checkbox' ? control.checked : control.value
+      return Object.hasOwn(staged, option) ? staged[option] : v.current[account][mod.name]?.[option]
+    }
+    const preview = previewBlock(loop, mod.name, read, (option, value) => void stage(mod.name, option, value), isOff)
+    if (preview !== null) node.append(preview)
     return node
   }
 
@@ -158,6 +174,7 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
     problem.hidden = here.problem === null
     problem.querySelector('span')!.textContent = here.problem ?? ''
     const top = list.scrollTop
+    loop.clear()
     list.replaceChildren(
       ...(v.catalog.length === 0 ? [el('p', { class: 'empty' }, 'No mod of this repo has options.')] : v.catalog.map(m => section(v, m, here.problem))),
     )
@@ -267,6 +284,8 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
     },
     isLoaded: () => isLoaded,
     sections: () => list.querySelectorAll('section.mod').length,
+    /** Starts the previews' loop again once the tab shows. */
+    wake: () => loop.wake(),
     openReview,
   }
 }
