@@ -110,7 +110,10 @@ export function previewBlock(
   if (preview === undefined) return null
   const style = () => read(preview.options.style)
   const format = () => read(preview.options.format)
+  // The cells change many times a second inside an aria-live list: hidden from
+  // assistive tech, which reads the wording beside them and the tiles' labels.
   const cells = el('span', 'cells')
+  cells.setAttribute('aria-hidden', 'true')
   const text = el('span', 'said')
   text.style.color = preview.textColor
   const line = el('div', 'term-line', cells, text)
@@ -122,6 +125,7 @@ export function previewBlock(
   const chosen = typeof now === 'string' && preview.styles.includes(now) ? now : preview.styles[0]
   const tiles = preview.styles.map(name => {
     const tileCells = el('span', 'cells')
+    tileCells.setAttribute('aria-hidden', 'true')
     const isChosen = name === chosen
     const tile = el('button', `look${isChosen ? ' chosen' : ''}`, tileCells, el('span', 'look-name', name))
     tile.type = 'button'
