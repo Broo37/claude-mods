@@ -1,7 +1,7 @@
-import { readdir, rm } from 'node:fs/promises'
+import { readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
-import { readText, writeWhole } from '../store'
+import { isRetryableRename, readText, RENAME_TRIES, renamePause, tempPathFor, writeWhole } from '../store'
 import type { Account, AccountId } from './accounts'
 import type { ModSpec, OptionSpec } from './catalog'
 import { isObject, parseJson, same } from './json'
@@ -16,8 +16,9 @@ import type { Staged } from './staging'
 //   3. the new object equals the old one except at the staged option paths
 //      (pluginConfigs["<key>"].options.<option>);
 //   4. the new text parses back to the new object.
-// The file is read right before the write and the write is redone on that
-// fresh copy if it moved meanwhile; the old text goes to a timestamped backup
+// The new text is written to a temp file, and the file is read again right
+// before each rename attempt; if it moved, the whole plan is redone on that
+// fresh copy (backup included). The old text goes to a timestamped backup
 // (newest 5 kept); the new text keeps the file's line endings and BOM.
 
 export type ChangeRow = { account: AccountId; mod: string; option: string; from: unknown; to: unknown }
@@ -224,22 +225,47 @@ async function rotate(settingsPath: string) {
   }
 }
 
-async function applyAccount(account: Account, entries: Entry[], now: Date): Promise<string | null> {
-  for (let tries = 0; tries < 3; tries++) {
-    const first = await readText(account.settingsPath)
+/** The file operations Apply uses; tests hand in a rename that fails. */
+export type ApplyIo = { rename?: (from: string, to: string) => Promise<void> }
+
+const PLAN_TRIES = 3
+
+// The new text goes to a temp file first; right before every rename (the
+// first and each retry of one Windows refused) settings.json is read again
+// and compared with the text the plan was built from. If Claude saved it in
+// between, the temp file and the backup go and the whole plan is redone on
+// the new text, so nothing Claude wrote is overwritten.
+async function applyAccount(account: Account, entries: Entry[], now: Date, io: ApplyIo): Promise<string | null> {
+  const move = io.rename ?? rename
+  const path = account.settingsPath
+  for (let plans = 0; plans < PLAN_TRIES; plans++) {
+    const first = await readText(path)
     const plan = planFor(first.text, first.isUnreadable, entries)
     if (plan.problem !== undefined) return plan.problem
-    const backup = await backUp(account.settingsPath, first.text!, now)
-    // Read again right before the write; if Claude changed it meanwhile,
-    // the change is applied onto that copy instead.
-    const fresh = await readText(account.settingsPath)
-    if (fresh.text !== first.text || fresh.isUnreadable) {
-      await rm(backup, { force: true })
-      continue
+    const backup = await backUp(path, first.text!, now)
+    const temp = tempPathFor(path)
+    let isWritten = false
+    try {
+      await writeFile(temp, plan.text!, 'utf8')
+      for (let tries = 0; ; tries++) {
+        const fresh = await readText(path)
+        if (fresh.isUnreadable || fresh.text !== first.text) break
+        try {
+          await move(temp, path)
+          isWritten = true
+          break
+        } catch (error) {
+          if (tries >= RENAME_TRIES || !isRetryableRename(error)) throw error
+          await renamePause(tries)
+        }
+      }
+    } finally {
+      await rm(temp, { force: true })
+      if (!isWritten) await rm(backup, { force: true })
     }
-    await writeWhole(account.settingsPath, plan.text!)
+    if (!isWritten) continue
     // Written: rotation trouble does not make this Apply a failure.
-    await rotate(account.settingsPath).catch(() => undefined)
+    await rotate(path).catch(() => undefined)
     return null
   }
   return 'settings.json kept changing while applying; try again'
@@ -250,6 +276,7 @@ export async function applyAll(
   catalog: ModSpec[],
   stagingPath: string,
   now: Date,
+  io: ApplyIo = {},
 ): Promise<{ applied: AccountId[]; problems: Problem[] }> {
   const staged = await readStaging(stagingPath)
   const applied: AccountId[] = []
@@ -259,7 +286,7 @@ export async function applyAll(
     const entries = entriesOf(account, catalog, staged)
     if (entries.length === 0) continue
     try {
-      const problem = await applyAccount(account, entries, now)
+      const problem = await applyAccount(account, entries, now, io)
       if (problem === null) {
         applied.push(account.id)
         written.push({ account: account.id, entries })

@@ -280,3 +280,31 @@ test('a backup that rotation cannot remove does not fail an Apply that was writt
   expect(done).toEqual({ applied: ['team'], problems: [] })
   expect((await readJson(team)).pluginConfigs['deck@claude-mods'].options.motion).toBe(false)
 })
+
+test('a rename refused once while Claude saves a new permission: the permission survives', async () => {
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  const changed = rich()
+  changed.permissions.allow.push('Bash(git log:*)')
+  let calls = 0
+  const { rename } = await import('node:fs/promises')
+  const flaky = async (from: string, to: string) => {
+    calls += 1
+    if (calls === 1) {
+      // Claude saves the file while the first rename is refused.
+      await writeFile(team, jsonText(changed))
+      throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' })
+    }
+    return rename(from, to)
+  }
+  const done = await applyAll(accounts, catalog, staging, NOW, { rename: flaky })
+  expect(done).toEqual({ applied: ['team'], problems: [] })
+  const after = await readJson(team)
+  expect(after.permissions.allow).toContain('Bash(git log:*)')
+  expect(after.pluginConfigs['deck@claude-mods'].options.motion).toBe(false)
+  // The one backup left holds the text with the permission, the one replaced.
+  const backups = await backupsIn(team)
+  expect(backups).toHaveLength(1)
+  expect(await readFile(join(team, '..', backups[0]!), 'utf8')).toBe(jsonText(changed))
+  // No temp file is left beside settings.json.
+  expect((await readdir(join(team, '..'))).filter(n => n.includes('.tmp-'))).toEqual([])
+})
