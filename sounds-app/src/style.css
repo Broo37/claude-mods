@@ -320,7 +320,7 @@ select:focus-visible, input.text:focus-visible, input.number:focus-visible { out
 .checks-ok { margin: 12px 0 0; color: var(--on); font-weight: 600; }
 .review-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 
-/* Live preview under a mod's options (spinner): a terminal line and a gallery */
+/* Live preview under a mod's options: a terminal strip, and a pop-up (spinner's gallery, or the bigger picture) */
 .preview { display: flex; flex-direction: column; gap: 4px; padding: 12px 0 16px; border-top: 1px solid var(--line); }
 .term-line {
   margin-top: 8px;
@@ -328,14 +328,15 @@ select:focus-visible, input.text:focus-visible, input.number:focus-visible { out
   border-radius: 8px;
   background: var(--term-bg);
   color: var(--term-text);
-  font-family: "Cascadia Mono", Consolas, monospace;
+  /* The user's Nerd Font first, for the glyphs the mods draw from it (sun, moon, Clawd's marks). */
+  font-family: "Maple Mono NF", "Cascadia Mono", Consolas, monospace;
   font-size: 16px;
   line-height: 1.4;
   white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.cells { white-space: pre; font-family: "Cascadia Mono", Consolas, monospace; }
+.cells { white-space: pre; font-family: "Maple Mono NF", "Cascadia Mono", Consolas, monospace; }
 .gallery { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .look {
   display: flex;
@@ -357,3 +358,9 @@ select:focus-visible, input.text:focus-visible, input.number:focus-visible { out
 .preview-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .looks { width: min(900px, 100%); }
 .looks .gallery { margin-top: 4px; }
+.term-rows { white-space: pre; }
+.term-row { min-height: 1.4em; overflow: hidden; text-overflow: ellipsis; }
+.term-line.big { margin-top: 0; font-size: 14px; line-height: 1.25; overflow-x: auto; }
+.term-line.big .term-row { min-height: 1.25em; overflow: visible; }
+.bigger { width: min(1100px, 100%); }
+.preview-note:empty { display: none; }
