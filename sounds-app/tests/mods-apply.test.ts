@@ -1,0 +1,254 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { accountsFor } from '../src/mods/accounts'
+import type { Account } from '../src/mods/accounts'
+import { applyAll, review } from '../src/mods/apply'
+import type { ModSpec } from '../src/mods/catalog'
+import { readStaging, stage } from '../src/mods/staging'
+
+const NOW = new Date(2026, 10, 27, 14, 5, 9)
+
+const catalog: ModSpec[] = [
+  {
+    name: 'deck',
+    folder: 'deck',
+    options: {
+      motion: { type: 'boolean', title: 'Motion', description: '', default: true },
+      panels: { type: 'string', title: 'Panels', description: '', default: 'plan,limits' },
+    },
+  },
+  {
+    name: 'status-band',
+    folder: 'status-band',
+    options: {
+      size: { type: 'string', title: 'Size', description: '', default: 'xlarge', options: ['small', 'xlarge'] },
+      rows: { type: 'number', title: 'Rows', description: '', default: 2, min: 1, max: 6 },
+    },
+  },
+]
+
+let home = ''
+let accounts: Account[]
+let staging = ''
+let personal = ''
+let team = ''
+
+// A settings file as rich as the real ones: everything here but the staged
+// option paths must come out of an Apply unchanged.
+const rich = () => ({
+  model: 'opus',
+  permissions: { allow: ['Bash(rg:*)', 'Read'], deny: ['Bash(rm -rf:*)'], defaultMode: 'acceptEdits' },
+  hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'node guard.js', timeout: 5 }] }] },
+  env: { CLAUDE_CODE_PLUGIN_DIRS: 'D:\\mods\\deck;D:\\mods\\status-band', OTHER: 'ü ✓ "quoted"' },
+  enabledPlugins: { 'deck@claude-mods': true, 'status-band@claude-mods': true, 'x@y': false },
+  pluginConfigs: {
+    'prismantis@elsewhere': { options: { theme: 'dark', n: 3 } },
+    'deck@inline': { options: { panels: 'plan' } },
+    'deck@claude-mods': { options: { panels: 'plan' }, extra: { keep: [1, 2, { a: null }] } },
+  },
+  statusLine: { type: 'command', command: 'x', padding: 0 },
+  nested: { deep: { deeper: [true, false, 1.5, -2, 'z'] } },
+})
+
+const jsonText = (o: unknown, eol = '\n') => `${JSON.stringify(o, null, 2)}\n`.replace(/\n/g, eol)
+const readJson = async (p: string) => JSON.parse((await readFile(p, 'utf8')).replace(/^\uFEFF/, ''))
+const backupsIn = async (p: string) => (await readdir(join(p, '..'))).filter(n => n.startsWith('settings.json.mods-backup-')).sort()
+
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), 'mods-apply-'))
+  accounts = accountsFor(home)
+  staging = join(home, '.claude', 'mods-app', 'staging.json')
+  personal = accounts[0]!.settingsPath
+  team = accounts[1]!.settingsPath
+  await mkdir(join(home, '.claude-personal'), { recursive: true })
+  await mkdir(join(home, '.claude'), { recursive: true })
+  await writeFile(personal, jsonText(rich()))
+  await writeFile(team, jsonText(rich()))
+})
+
+afterEach(async () => {
+  await rm(home, { recursive: true, force: true })
+})
+
+test('applies a boolean and a choice, and empties staging for that account', async () => {
+  await stage(staging, 'personal', 'deck@inline', 'motion', false, true)
+  await stage(staging, 'personal', 'status-band@inline', 'size', 'small', 'xlarge')
+  const r = await review(accounts, catalog, await readStaging(staging))
+  expect(r.problems).toEqual([])
+  expect(r.rows).toEqual([
+    { account: 'personal', mod: 'deck', option: 'motion', from: true, to: false },
+    { account: 'personal', mod: 'status-band', option: 'size', from: 'xlarge', to: 'small' },
+  ])
+  const done = await applyAll(accounts, catalog, staging, NOW)
+  expect(done).toEqual({ applied: ['personal'], problems: [] })
+  const s = await readJson(personal)
+  expect(s.pluginConfigs['deck@inline'].options).toEqual({ panels: 'plan', motion: false })
+  expect(s.pluginConfigs['status-band@inline']).toEqual({ options: { size: 'small' } })
+  expect((await readStaging(staging)).personal).toEqual({})
+  expect(await readFile(team, 'utf8')).toBe(jsonText(rich()))
+})
+
+test('nothing outside the option paths differs, and the text is 2-space JSON with a final newline', async () => {
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  await stage(staging, 'team', 'deck@claude-mods', 'panels', 'limits', 'plan')
+  await applyAll(accounts, catalog, staging, NOW)
+  const after = await readJson(team)
+  const want = rich()
+  want.pluginConfigs['deck@claude-mods'].options = { panels: 'limits', motion: false } as never
+  expect(after).toEqual(want)
+  const text = await readFile(team, 'utf8')
+  expect(text).toBe(jsonText(after))
+})
+
+test('refuses a value not in options; nothing written for that account', async () => {
+  await stage(staging, 'team', 'status-band@claude-mods', 'size', 'huge', 'xlarge')
+  const before = await readFile(team, 'utf8')
+  const r = await review(accounts, catalog, await readStaging(staging))
+  expect(r.problems).toHaveLength(1)
+  expect(r.problems[0]!.account).toBe('team')
+  expect(r.problems[0]!.reason).toContain('huge')
+  const done = await applyAll(accounts, catalog, staging, NOW)
+  expect(done.applied).toEqual([])
+  expect(done.problems[0]!.account).toBe('team')
+  expect(await readFile(team, 'utf8')).toBe(before)
+  expect(await backupsIn(team)).toEqual([])
+  expect((await readStaging(staging)).team).toEqual({ 'status-band@claude-mods': { size: 'huge' } })
+})
+
+test('refuses a wrong type, a number out of range, an unknown option and a removed mod', async () => {
+  for (const [key, option, value] of [
+    ['deck@inline', 'motion', 'yes'],
+    ['status-band@inline', 'rows', 9],
+    ['deck@inline', 'gone', true],
+    ['old-mod@inline', 'on', true],
+  ] as const) {
+    await rm(staging, { force: true })
+    await stage(staging, 'personal', key, option, value, undefined)
+    const before = await readFile(personal, 'utf8')
+    const done = await applyAll(accounts, catalog, staging, NOW)
+    expect(done.applied).toEqual([])
+    expect(done.problems).toHaveLength(1)
+    expect(await readFile(personal, 'utf8')).toBe(before)
+  }
+})
+
+test('a broken settings.json: a problem, the file unchanged', async () => {
+  await writeFile(team, '{ "model": "opus", ')
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  const r = await review(accounts, catalog, await readStaging(staging))
+  expect(r.problems).toEqual([{ account: 'team', reason: expect.stringContaining("can't read") }])
+  const done = await applyAll(accounts, catalog, staging, NOW)
+  expect(done.applied).toEqual([])
+  expect(await readFile(team, 'utf8')).toBe('{ "model": "opus", ')
+})
+
+test('a missing settings.json is a problem and is not created', async () => {
+  await rm(team)
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  const done = await applyAll(accounts, catalog, staging, NOW)
+  expect(done.applied).toEqual([])
+  expect(done.problems[0]!.account).toBe('team')
+  expect(await Bun.file(team).exists()).toBe(false)
+})
+
+test('a change made to the file after staging (a new permission) survives', async () => {
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  const changed = rich()
+  changed.permissions.allow.push('Bash(git status:*)')
+  await writeFile(team, jsonText(changed))
+  await applyAll(accounts, catalog, staging, NOW)
+  const after = await readJson(team)
+  expect(after.permissions.allow).toContain('Bash(git status:*)')
+  expect(after.pluginConfigs['deck@claude-mods'].options.motion).toBe(false)
+})
+
+test('a CRLF file stays CRLF; a BOM stays; an odd key order stays', async () => {
+  const odd = { zeta: 1, pluginConfigs: {}, alpha: { b: 1, a: 2 } }
+  await writeFile(team, `\uFEFF${jsonText(odd, '\r\n')}`)
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  await applyAll(accounts, catalog, staging, NOW)
+  const text = await readFile(team, 'utf8')
+  expect(text.startsWith('\uFEFF')).toBe(true)
+  expect(text.replace(/\r\n/g, '')).not.toContain('\n')
+  expect(text.endsWith('}\r\n')).toBe(true)
+  expect(Object.keys(JSON.parse(text.slice(1)))).toEqual(['zeta', 'pluginConfigs', 'alpha'])
+  expect(Object.keys(JSON.parse(text.slice(1)).alpha)).toEqual(['b', 'a'])
+})
+
+test('the backup holds the old text, named by the time', async () => {
+  const before = await readFile(team, 'utf8')
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  await applyAll(accounts, catalog, staging, NOW)
+  expect(await backupsIn(team)).toEqual(['settings.json.mods-backup-20261127-140509'])
+  expect(await readFile(`${team}.mods-backup-20261127-140509`, 'utf8')).toBe(before)
+})
+
+test('7 applies leave the newest 5 backups and leave other files alone', async () => {
+  const dir = join(team, '..')
+  await writeFile(join(dir, 'settings.json.sounds-backup'), 'keep me')
+  await writeFile(join(dir, 'settings.json.mods-backup-notes.txt'), 'keep me too')
+  for (let i = 0; i < 7; i++) {
+    await stage(staging, 'team', 'deck@claude-mods', 'motion', i % 2 === 0 ? false : true, i % 2 === 0 ? true : false)
+    const done = await applyAll(accounts, catalog, staging, new Date(2026, 10, 27, 14, 0, i))
+    expect(done.applied).toEqual(['team'])
+  }
+  expect(await backupsIn(team)).toEqual([
+    'settings.json.mods-backup-20261127-140002',
+    'settings.json.mods-backup-20261127-140003',
+    'settings.json.mods-backup-20261127-140004',
+    'settings.json.mods-backup-20261127-140005',
+    'settings.json.mods-backup-20261127-140006',
+    'settings.json.mods-backup-notes.txt',
+  ])
+  expect(await readFile(join(dir, 'settings.json.sounds-backup'), 'utf8')).toBe('keep me')
+})
+
+test('two applies in the same second keep both backups', async () => {
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  await applyAll(accounts, catalog, staging, NOW)
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', true, false)
+  await applyAll(accounts, catalog, staging, NOW)
+  expect(await backupsIn(team)).toHaveLength(2)
+})
+
+test('a failure in one account does not block the other', async () => {
+  await writeFile(personal, 'not json')
+  await stage(staging, 'personal', 'deck@inline', 'motion', false, true)
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  const done = await applyAll(accounts, catalog, staging, NOW)
+  expect(done.applied).toEqual(['team'])
+  expect(done.problems.map(p => p.account)).toEqual(['personal'])
+  expect((await readJson(team)).pluginConfigs['deck@claude-mods'].options.motion).toBe(false)
+  const left = await readStaging(staging)
+  expect(left.personal).toEqual({ 'deck@inline': { motion: false } })
+  expect(left.team).toEqual({})
+})
+
+test('a value staged again while applying is kept in staging', async () => {
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  const pending = applyAll(accounts, catalog, staging, NOW)
+  await stage(staging, 'team', 'deck@claude-mods', 'panels', 'limits', 'plan')
+  await pending
+  const left = await readStaging(staging)
+  // Either the new edit was applied with the rest, or it is still staged; never lost.
+  const after = await readJson(team)
+  const panels = after.pluginConfigs['deck@claude-mods'].options.panels
+  expect(panels === 'limits' || left.team['deck@claude-mods']?.panels === 'limits').toBe(true)
+})
+
+test('check 3 itself: refuses any difference outside the staged paths', async () => {
+  const { onlyAt } = await import('../src/mods/apply')
+  const at = [['pluginConfigs', 'deck@inline', 'options', 'motion']]
+  const old = { model: 'opus', pluginConfigs: { 'deck@inline': { options: { panels: 'p' } } } }
+  const ok = { model: 'opus', pluginConfigs: { 'deck@inline': { options: { panels: 'p', motion: false } } } }
+  expect(onlyAt(old, ok, [], at)).toBe(true)
+  expect(onlyAt({ model: 'opus' }, { model: 'opus', pluginConfigs: { 'deck@inline': { options: { motion: false } } } }, [], at)).toBe(true)
+  expect(onlyAt(old, { ...ok, model: 'sonnet' }, [], at)).toBe(false)
+  expect(onlyAt(old, { model: 'opus', pluginConfigs: { 'deck@inline': { options: { panels: 'q', motion: false } } } }, [], at)).toBe(false)
+  expect(onlyAt(old, { model: 'opus', pluginConfigs: { 'deck@inline': { options: { motion: false } } } }, [], at)).toBe(false)
+  expect(onlyAt({ model: 'opus' }, { model: 'opus', pluginConfigs: { 'deck@inline': { options: { motion: false }, x: 1 } } }, [], at)).toBe(false)
+  expect(onlyAt({ model: 'opus', permissions: { allow: ['a'] } }, { model: 'opus', permissions: { allow: ['a', 'b'] } }, [], at)).toBe(false)
+})
