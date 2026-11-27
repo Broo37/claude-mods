@@ -44,6 +44,11 @@ const ioOf = ($: EngineInterface, p: Paths): Io => ({
           if (r.exitCode !== 0) throw new Error(r.stderr.trim() || `exit code ${r.exitCode}`)
         }),
       $.plugin.root,
+      path => $.fs.read(path).then(
+        text => (typeof text === 'string' ? text : null),
+        () => null,
+      ),
+      p.appPath,
     ),
 })
 

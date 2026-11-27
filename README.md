@@ -165,7 +165,7 @@ Each card covers one mod: what it does, what to type and what you can set. Setti
   bun run shortcut
   ```
 
-  `bun run shortcut` puts a `Sounds` shortcut on the desktop, to open the window without Claude Code.
+  `bun run build` also writes this folder's path to `~/.claude/hooks/sounds-app.path`, so `/sound app` finds the window when the mod is installed from a marketplace and runs from the plugin cache. `bun run shortcut` puts a `Sounds` shortcut on the desktop, to open the window without Claude Code.
 - **Set:** `Sounds` (on): the master switch, the same as `/sound mute` and `/sound unmute`.
 - **Old hook lines:** sound lines from before the mod would play each sound twice. Claude Code doesn't let a mod write `settings.json`, so they come out with a script you run once. `/sound` tells you when any are left:
 

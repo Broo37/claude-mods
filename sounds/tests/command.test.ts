@@ -296,48 +296,82 @@ test('/sound app without a way to open it says so', async () => {
 
 const ROOT = 'D:/mods/claude-mods/sounds'
 const APP = 'D:\\mods\\claude-mods\\sounds-app'
-const EXE = `${APP}\\node_modules\\electron\\dist\\electron.exe`
-const MAIN = `${APP}\\dist\\main.js`
 
 test('the app sits beside the plugin folder', () => {
   expect(appDirOf(ROOT)).toBe(APP)
   expect(appDirOf('D:\\mods\\claude-mods\\sounds\\')).toBe(APP)
 })
 
-test('an app not installed or not built says the commands to do it, and starts nothing', async () => {
-  for (const present of [[MAIN], [EXE], []]) {
-    const started: string[][] = []
-    const text = await openSoundsApp(
+const PATH_FILE = `${P.hooksDir}\\sounds-app.path`
+const REPO = 'D:\\src\\claude-mods\\sounds-app'
+const CACHE_ROOT = 'C:\\Users\\admin\\.claude\\plugins\\cache\\claude-mods\\sounds\\0.3.0'
+const built = (dir: string) => [`${dir}\\node_modules\\electron\\dist\\electron.exe`, `${dir}\\dist\\main.js`]
+const startOf = (dir: string) => [
+  'powershell.exe',
+  '-NoProfile',
+  '-NonInteractive',
+  '-Command',
+  `Start-Process -FilePath '${dir}\\node_modules\\electron\\dist\\electron.exe' -ArgumentList '"${dir}"'`,
+]
+
+// The world openSoundsApp sees: the files there are, and the path file's text.
+const opener = (present: string[], pathText: string | null = null) => {
+  const started: string[][] = []
+  const open = (root: string) =>
+    openSoundsApp(
       async path => present.includes(path),
       async argv => void started.push([...argv]),
-      ROOT,
+      root,
+      async path => (path === PATH_FILE ? pathText : null),
+      PATH_FILE,
     )
-    expect(text).toBe(`The app isn't installed yet. Run once:\ncd "${APP}"; bun install; bun run build`)
-    expect(started).toEqual([])
+  return { open, started }
+}
+
+test('the app found beside the plugin folder starts first', async () => {
+  const o = opener([...built(APP), ...built(REPO)], REPO)
+  expect(await o.open(ROOT)).toBe('Opening the sounds app.')
+  expect(o.started).toEqual([startOf(APP)])
+})
+
+test('a plugin run from the marketplace cache finds the app through sounds-app.path', async () => {
+  for (const text of [REPO, `${REPO}\r\n`, `  ${REPO}  \n`]) {
+    const o = opener(built(REPO), text)
+    expect(await o.open(CACHE_ROOT)).toBe('Opening the sounds app.')
+    expect(o.started).toEqual([startOf(REPO)])
   }
 })
 
-test('an installed app starts detached through Start-Process', async () => {
-  const started: string[][] = []
-  const text = await openSoundsApp(
-    async () => true,
-    async argv => void started.push([...argv]),
-    ROOT,
-  )
-  expect(text).toBe('Opening the sounds app.')
-  expect(started).toEqual([
-    ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath '${EXE}' -ArgumentList '"${APP}"'`],
-  ])
+test('neither built: the install text names the folder from sounds-app.path', async () => {
+  for (const present of [[], [built(REPO)[0]!], [built(REPO)[1]!]]) {
+    const o = opener(present, REPO)
+    expect(await o.open(CACHE_ROOT)).toBe(`The app isn't installed yet. Run once:\ncd "${REPO}"; bun install; bun run build`)
+    expect(o.started).toEqual([])
+  }
+})
+
+test('neither built and no sounds-app.path: the install text says where in the checkout to build', async () => {
+  for (const text of [null, '', '   \n']) {
+    const o = opener([], text)
+    expect(await o.open(CACHE_ROOT)).toBe(
+      "The app isn't installed yet. Run once, inside claude-mods\\sounds-app of your claude-mods checkout:\nbun install; bun run build",
+    )
+    expect(o.started).toEqual([])
+  }
+})
+
+test('half-built beside the plugin and no path file: the install text names that folder', async () => {
+  for (const present of [[`${APP}\\package.json`], [`${APP}\\package.json`, built(APP)[1]!]]) {
+    const o = opener(present)
+    expect(await o.open(ROOT)).toBe(`The app isn't installed yet. Run once:\ncd "${APP}"; bun install; bun run build`)
+    expect(o.started).toEqual([])
+  }
 })
 
 test("a quote in the app's path is doubled for PowerShell", async () => {
-  const started: string[][] = []
-  await openSoundsApp(
-    async () => true,
-    async argv => void started.push([...argv]),
-    "D:\\Sam's mods\\sounds",
-  )
-  expect(started[0]![4]).toBe(
+  const o = opener(built("D:\\Sam's mods\\sounds-app"))
+  await o.open("D:\\Sam's mods\\sounds")
+  expect(o.started[0]![4]).toBe(
     `Start-Process -FilePath 'D:\\Sam''s mods\\sounds-app\\node_modules\\electron\\dist\\electron.exe' -ArgumentList '"D:\\Sam''s mods\\sounds-app"'`,
   )
 })
@@ -349,6 +383,12 @@ test('a start that fails says so', async () => {
       throw new Error('no cmd')
     },
     ROOT,
+    async () => null,
+    PATH_FILE,
   )
   expect(text).toBe('The sounds app could not start: no cmd')
+})
+
+test('sounds-app.path sits in the hooks folder', () => {
+  expect(P.appPath).toBe('C:\\Users\\admin\\.claude\\hooks\\sounds-app.path')
 })

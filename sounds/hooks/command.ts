@@ -27,7 +27,16 @@ export type Io = {
   openApp?(): Promise<string>
 }
 
-export type Paths = { hooksDir: string; player: string; sounds: string; muted: string; settings: string; backup: string }
+export type Paths = {
+  hooksDir: string
+  player: string
+  sounds: string
+  muted: string
+  settings: string
+  backup: string
+  /** Written by `bun run build` in sounds-app: that folder's absolute path. */
+  appPath: string
+}
 
 export function pathsOf(home: string, configDir: string): Paths {
   const hooksDir = `${home}\\.claude\\hooks`
@@ -37,12 +46,14 @@ export function pathsOf(home: string, configDir: string): Paths {
     player: `${hooksDir}\\play-sound.ps1`,
     sounds: `${hooksDir}\\sounds.json`,
     muted: `${hooksDir}\\sounds.muted`,
+    appPath: `${hooksDir}\\sounds-app.path`,
     settings,
     backup: `${settings}.sounds-backup`,
   }
 }
 
-// The sounds window lives beside the plugin folder, in sounds-app.
+// The sounds window lives beside the plugin folder, in sounds-app, when the
+// mod runs from its claude-mods checkout.
 export function appDirOf(pluginRoot: string): string {
   const root = pluginRoot.replace(/\//g, '\\').replace(/\\+$/, '')
   return `${root.slice(0, root.lastIndexOf('\\'))}\\sounds-app`
@@ -50,20 +61,42 @@ export function appDirOf(pluginRoot: string): string {
 
 const psQuoted = (text: string) => `'${text.replace(/'/g, "''")}'`
 
+const electronIn = (dir: string) => `${dir}\\node_modules\\electron\\dist\\electron.exe`
+
+const installIn = (dir: string) => `The app isn't installed yet. Run once:\ncd "${dir}"; bun install; bun run build`
+
+const INSTALL_ANYWHERE =
+  "The app isn't installed yet. Run once, inside claude-mods\\sounds-app of your claude-mods checkout:\nbun install; bun run build"
+
 // Opens the window when it is installed and built, detached so it outlives
-// the command; otherwise says the commands that set it up. Start-Process, not
-// `cmd /c start`: a process started by cmd inherits the command's output
-// pipes, and the engine would wait on them until its timeout.
+// the command; otherwise says the commands that set it up. A mod installed
+// from a marketplace runs from a versioned cache with no sounds-app beside
+// it, so the folder that `bun run build` named in `pathFile`
+// (sounds-app.path) is tried second. Start-Process, not `cmd /c start`: a
+// process started by cmd inherits the command's output pipes, and the engine
+// would wait on them until its timeout.
 export async function openSoundsApp(
   exists: (path: string) => Promise<boolean>,
   run: (argv: readonly string[]) => Promise<void>,
   pluginRoot: string,
+  read: (path: string) => Promise<string | null>,
+  pathFile: string,
 ): Promise<string> {
-  const dir = appDirOf(pluginRoot)
-  const electron = `${dir}\\node_modules\\electron\\dist\\electron.exe`
-  if (!(await exists(electron)) || !(await exists(`${dir}\\dist\\main.js`))) {
-    return `The app isn't installed yet. Run once:\ncd "${dir}"; bun install; bun run build`
+  const sibling = appDirOf(pluginRoot)
+  const named = ((await read(pathFile).catch(() => null)) ?? '').trim().replace(/\//g, '\\').replace(/\\+$/, '')
+  const isBuilt = async (dir: string) => (await exists(electronIn(dir))) && (await exists(`${dir}\\dist\\main.js`))
+  let dir: string | null = null
+  for (const candidate of [sibling, named]) {
+    if (candidate !== '' && (await isBuilt(candidate))) {
+      dir = candidate
+      break
+    }
   }
+  if (dir === null) {
+    if (named !== '') return installIn(named)
+    return (await exists(`${sibling}\\package.json`)) ? installIn(sibling) : INSTALL_ANYWHERE
+  }
+  const electron = electronIn(dir)
   try {
     await run([
       'powershell.exe',
