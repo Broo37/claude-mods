@@ -162,7 +162,7 @@ function start() {
   )
   ipcMain.handle(CH.modsDiscard, (_e, account: unknown) => mods.discard(isAccount(account) ? account : undefined))
   ipcMain.handle(CH.modsReview, () => mods.review())
-  ipcMain.handle(CH.modsApply, () => mods.apply())
+  ipcMain.handle(CH.modsApply, (_e, snapshot: unknown) => mods.apply(snapshot as never))
 
   win = new BrowserWindow({
     width: 1100,

@@ -2,6 +2,7 @@ import { readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
 import { isRetryableRename, readText, RENAME_TRIES, renamePause, tempPathFor, writeWhole } from '../store'
+import { ACCOUNT_IDS } from './accounts'
 import type { Account, AccountId } from './accounts'
 import type { ModSpec, OptionSpec } from './catalog'
 import { isObject, parseJson, same } from './json'
@@ -23,6 +24,25 @@ import type { Staged } from './staging'
 
 export type ChangeRow = { account: AccountId; mod: string; option: string; from: unknown; to: unknown }
 export type Problem = { account: AccountId; reason: string }
+/**
+ * What a review said would be written: only the accounts whose checks passed,
+ * each with the exact staged values. Apply writes these and nothing else.
+ */
+export type Snapshot = Partial<Staged>
+
+export const MOVED = 'the changes moved since review, review again'
+
+/** A snapshot as the window sent it back, or null when it isn't one. */
+export function snapshotOf(raw: unknown): Snapshot | null {
+  if (!isObject(raw)) return null
+  const out: Snapshot = {}
+  for (const [id, mods] of Object.entries(raw)) {
+    if (!(ACCOUNT_IDS as string[]).includes(id) || !isObject(mods)) return null
+    for (const options of Object.values(mods)) if (!isObject(options)) return null
+    out[id as AccountId] = structuredClone(mods) as Staged[AccountId]
+  }
+  return out
+}
 
 type Entry = { key: string; option: string; value: unknown; mod?: ModSpec; spec?: OptionSpec }
 
@@ -47,9 +67,9 @@ export function misfit(spec: OptionSpec, value: unknown): string | null {
   }
 }
 
-function entriesOf(account: Account, catalog: ModSpec[], staged: Staged): Entry[] {
+function entriesOf(account: Account, catalog: ModSpec[], staged: Snapshot): Entry[] {
   const out: Entry[] = []
-  for (const [key, options] of Object.entries(staged[account.id])) {
+  for (const [key, options] of Object.entries(staged[account.id] ?? {})) {
     const mod = catalog.find(m => account.keyOf(m.name) === key)
     for (const [option, value] of Object.entries(options)) out.push({ key, option, value, mod, spec: mod?.options[option] })
   }
@@ -171,9 +191,10 @@ function planFor(text: string | null, isUnreadable: boolean, entries: Entry[]): 
   return { text: nextText }
 }
 
-export async function review(accounts: Account[], catalog: ModSpec[], staged: Staged): Promise<{ rows: ChangeRow[]; problems: Problem[] }> {
+export async function review(accounts: Account[], catalog: ModSpec[], staged: Staged): Promise<{ rows: ChangeRow[]; problems: Problem[]; snapshot: Snapshot }> {
   const rows: ChangeRow[] = []
   const problems: Problem[] = []
+  const snapshot: Snapshot = {}
   for (const account of accounts) {
     const entries = entriesOf(account, catalog, staged)
     if (entries.length === 0) continue
@@ -189,8 +210,9 @@ export async function review(accounts: Account[], catalog: ModSpec[], staged: St
     }
     const { problem } = planFor(text, isUnreadable, entries)
     if (problem !== undefined) problems.push({ account: account.id, reason: problem })
+    else snapshot[account.id] = structuredClone(staged[account.id])
   }
-  return { rows, problems }
+  return { rows, problems, snapshot }
 }
 
 const two = (n: number) => String(n).padStart(2, '0')
@@ -275,15 +297,20 @@ export async function applyAll(
   accounts: Account[],
   catalog: ModSpec[],
   stagingPath: string,
+  snapshot: Snapshot,
   now: Date,
   io: ApplyIo = {},
 ): Promise<{ applied: AccountId[]; problems: Problem[] }> {
   const staged = await readStaging(stagingPath)
   const applied: AccountId[] = []
   const problems: Problem[] = []
+  // Staging must still hold exactly what the review showed for every account
+  // it would write; otherwise nothing is written and the user reviews again.
+  const moved = accounts.filter(a => snapshot[a.id] !== undefined && !same(snapshot[a.id], staged[a.id]))
+  if (moved.length > 0) return { applied, problems: moved.map(a => ({ account: a.id, reason: MOVED })) }
   const written: { account: AccountId; entries: Entry[] }[] = []
   for (const account of accounts) {
-    const entries = entriesOf(account, catalog, staged)
+    const entries = entriesOf(account, catalog, snapshot)
     if (entries.length === 0) continue
     try {
       const problem = await applyAccount(account, entries, now, io)

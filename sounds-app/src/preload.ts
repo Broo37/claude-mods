@@ -24,7 +24,7 @@ const mods: ModsApi = {
   stage: (account, mod, option, value) => ipcRenderer.invoke(CH.modsStage, account, mod, option, value),
   discard: account => ipcRenderer.invoke(CH.modsDiscard, account),
   review: () => ipcRenderer.invoke(CH.modsReview),
-  apply: () => ipcRenderer.invoke(CH.modsApply),
+  apply: snapshot => ipcRenderer.invoke(CH.modsApply, snapshot),
 }
 
 contextBridge.exposeInMainWorld('sounds', api)

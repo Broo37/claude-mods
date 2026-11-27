@@ -81,7 +81,8 @@ test('review then apply writes the file and clears staging', async () => {
   await mods.stage('team', 'deck', 'motion', false)
   const r = await mods.review()
   expect(r.rows).toEqual([{ account: 'team', mod: 'deck', option: 'motion', from: true, to: false }])
-  const done = await mods.apply()
+  expect(r.snapshot).toEqual({ team: { 'deck@claude-mods': { motion: false } } })
+  const done = await mods.apply(r.snapshot)
   expect(done.result).toEqual({ applied: ['team'], problems: [] })
   expect(done.view.staged.team).toEqual({})
   expect(done.view.current.team.deck).toEqual({ motion: false })
@@ -90,4 +91,26 @@ test('review then apply writes the file and clears staging', async () => {
 test('discard drops everything staged', async () => {
   await mods.stage('team', 'deck', 'motion', false)
   expect((await mods.discard()).staged).toEqual({ personal: {}, team: {} })
+})
+
+test('apply writes only what the review showed; a change staged since is refused', async () => {
+  await mods.stage('team', 'deck', 'motion', false)
+  const r = await mods.review()
+  await mods.stage('team', 'spinner', 'style', 'comet')
+  const before = await readFile(join(home, '.claude', 'settings.json'), 'utf8')
+  const done = await mods.apply(r.snapshot)
+  expect(done.result).toEqual({ applied: [], problems: [{ account: 'team', reason: 'the changes moved since review, review again' }] })
+  expect(await readFile(join(home, '.claude', 'settings.json'), 'utf8')).toBe(before)
+  expect(done.view.staged.team).toEqual({ 'deck@claude-mods': { motion: false }, 'spinner@claude-mods': { style: 'comet' } })
+})
+
+test('apply refuses a snapshot that is not one (from the window): nothing written', async () => {
+  await mods.stage('team', 'deck', 'motion', false)
+  const before = await readFile(join(home, '.claude', 'settings.json'), 'utf8')
+  for (const bad of [null, 'team', [1], { team: 'x' }, { team: { 'deck@claude-mods': 3 } }, { someone: {} }]) {
+    const done = await mods.apply(bad as never)
+    expect(done.result.applied).toEqual([])
+    expect(done.result.problems.map(p => p.reason)).toEqual(['the changes moved since review, review again'])
+  }
+  expect(await readFile(join(home, '.claude', 'settings.json'), 'utf8')).toBe(before)
 })

@@ -3,8 +3,8 @@ import { join } from 'node:path'
 import { readText } from '../store'
 import { accountsFor, ACCOUNT_IDS } from './accounts'
 import type { Account, AccountId } from './accounts'
-import { applyAll, currentValue, misfit, review } from './apply'
-import type { ChangeRow, Problem } from './apply'
+import { applyAll, currentValue, misfit, MOVED, review, snapshotOf } from './apply'
+import type { ChangeRow, Problem, Snapshot } from './apply'
 import { readCatalog } from './catalog'
 import type { ModSpec } from './catalog'
 import { parseJson } from './json'
@@ -28,7 +28,8 @@ export type ModsView = {
 }
 
 export type ApplyResult = { applied: AccountId[]; problems: Problem[] }
-export type ReviewResult = { rows: ChangeRow[]; problems: Problem[] }
+/** `snapshot` goes back to apply() unchanged: what this review would write. */
+export type ReviewResult = { rows: ChangeRow[]; problems: Problem[]; snapshot: Snapshot }
 
 export type ModsService = {
   stagingPath: string
@@ -36,7 +37,7 @@ export type ModsService = {
   stage(account: AccountId, mod: string, option: string, value: unknown): Promise<ModsView>
   discard(account?: AccountId): Promise<ModsView>
   review(): Promise<ReviewResult>
-  apply(now?: Date): Promise<{ result: ApplyResult; view: ModsView }>
+  apply(snapshot: Snapshot, now?: Date): Promise<{ result: ApplyResult; view: ModsView }>
 }
 
 type Read = { settings: unknown; problem: string | null }
@@ -100,8 +101,15 @@ export function modsService(home: string, repoRoot: string): ModsService {
     async review() {
       return review(accounts, await readCatalog(repoRoot), await readStaging(stagingPath))
     },
-    async apply(now = new Date()) {
-      const result = await applyAll(accounts, await readCatalog(repoRoot), stagingPath, now)
+    async apply(raw, now = new Date()) {
+      const snapshot = snapshotOf(raw)
+      if (snapshot === null) {
+        // Not a review's snapshot: nothing is written; every account with changes is told to review again.
+        const staged = await readStaging(stagingPath)
+        const problems = ACCOUNT_IDS.filter(id => Object.keys(staged[id]).length > 0).map(account => ({ account, reason: MOVED }))
+        return { result: { applied: [], problems }, view: await view() }
+      }
+      const result = await applyAll(accounts, await readCatalog(repoRoot), stagingPath, snapshot, now)
       return { result, view: await view() }
     },
   }

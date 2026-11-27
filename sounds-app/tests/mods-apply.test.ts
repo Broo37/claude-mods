@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { accountsFor } from '../src/mods/accounts'
 import type { Account } from '../src/mods/accounts'
 import { applyAll, review } from '../src/mods/apply'
+import type { ApplyIo } from '../src/mods/apply'
 import type { ModSpec } from '../src/mods/catalog'
 import { readStaging, stage } from '../src/mods/staging'
 
@@ -55,6 +56,8 @@ const rich = () => ({
 
 const jsonText = (o: unknown, eol = '\n') => `${JSON.stringify(o, null, 2)}\n`.replace(/\n/g, eol)
 const readJson = async (p: string) => JSON.parse((await readFile(p, 'utf8')).replace(/^\uFEFF/, ''))
+// Apply as the window does it: what the review just showed, and only that.
+const applyReviewed = async (now: Date, io?: ApplyIo) => applyAll(accounts, catalog, staging, (await review(accounts, catalog, await readStaging(staging))).snapshot, now, io)
 const backupsIn = async (p: string) => (await readdir(join(p, '..'))).filter(n => n.startsWith('settings.json.mods-backup-')).sort()
 
 beforeEach(async () => {
@@ -82,7 +85,8 @@ test('applies a boolean and a choice, and empties staging for that account', asy
     { account: 'personal', mod: 'deck', option: 'motion', from: true, to: false },
     { account: 'personal', mod: 'status-band', option: 'size', from: 'xlarge', to: 'small' },
   ])
-  const done = await applyAll(accounts, catalog, staging, NOW)
+  expect(r.snapshot).toEqual({ personal: { 'deck@inline': { motion: false }, 'status-band@inline': { size: 'small' } } })
+  const done = await applyAll(accounts, catalog, staging, r.snapshot, NOW)
   expect(done).toEqual({ applied: ['personal'], problems: [] })
   const s = await readJson(personal)
   expect(s.pluginConfigs['deck@inline'].options).toEqual({ panels: 'plan', motion: false })
@@ -94,7 +98,7 @@ test('applies a boolean and a choice, and empties staging for that account', asy
 test('nothing outside the option paths differs, and the text is 2-space JSON with a final newline', async () => {
   await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
   await stage(staging, 'team', 'deck@claude-mods', 'panels', 'limits', 'plan')
-  await applyAll(accounts, catalog, staging, NOW)
+  await applyReviewed(NOW)
   const after = await readJson(team)
   const want = rich()
   want.pluginConfigs['deck@claude-mods'].options = { panels: 'limits', motion: false } as never
@@ -110,9 +114,9 @@ test('refuses a value not in options; nothing written for that account', async (
   expect(r.problems).toHaveLength(1)
   expect(r.problems[0]!.account).toBe('team')
   expect(r.problems[0]!.reason).toContain('huge')
-  const done = await applyAll(accounts, catalog, staging, NOW)
-  expect(done.applied).toEqual([])
-  expect(done.problems[0]!.account).toBe('team')
+  expect(r.snapshot).toEqual({})
+  const done = await applyAll(accounts, catalog, staging, r.snapshot, NOW)
+  expect(done).toEqual({ applied: [], problems: [] })
   expect(await readFile(team, 'utf8')).toBe(before)
   expect(await backupsIn(team)).toEqual([])
   expect((await readStaging(staging)).team).toEqual({ 'status-band@claude-mods': { size: 'huge' } })
@@ -128,9 +132,9 @@ test('refuses a wrong type, a number out of range, an unknown option and a remov
     await rm(staging, { force: true })
     await stage(staging, 'personal', key, option, value, undefined)
     const before = await readFile(personal, 'utf8')
-    const done = await applyAll(accounts, catalog, staging, NOW)
+    expect((await review(accounts, catalog, await readStaging(staging))).problems).toHaveLength(1)
+    const done = await applyReviewed(NOW)
     expect(done.applied).toEqual([])
-    expect(done.problems).toHaveLength(1)
     expect(await readFile(personal, 'utf8')).toBe(before)
   }
 })
@@ -140,7 +144,7 @@ test('a broken settings.json: a problem, the file unchanged', async () => {
   await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
   const r = await review(accounts, catalog, await readStaging(staging))
   expect(r.problems).toEqual([{ account: 'team', reason: expect.stringContaining("can't read") }])
-  const done = await applyAll(accounts, catalog, staging, NOW)
+  const done = await applyReviewed(NOW)
   expect(done.applied).toEqual([])
   expect(await readFile(team, 'utf8')).toBe('{ "model": "opus", ')
 })
@@ -148,9 +152,9 @@ test('a broken settings.json: a problem, the file unchanged', async () => {
 test('a missing settings.json is a problem and is not created', async () => {
   await rm(team)
   await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
-  const done = await applyAll(accounts, catalog, staging, NOW)
+  expect((await review(accounts, catalog, await readStaging(staging))).problems.map(p => p.account)).toEqual(['team'])
+  const done = await applyReviewed(NOW)
   expect(done.applied).toEqual([])
-  expect(done.problems[0]!.account).toBe('team')
   expect(await Bun.file(team).exists()).toBe(false)
 })
 
@@ -159,7 +163,7 @@ test('a change made to the file after staging (a new permission) survives', asyn
   const changed = rich()
   changed.permissions.allow.push('Bash(git status:*)')
   await writeFile(team, jsonText(changed))
-  await applyAll(accounts, catalog, staging, NOW)
+  await applyReviewed(NOW)
   const after = await readJson(team)
   expect(after.permissions.allow).toContain('Bash(git status:*)')
   expect(after.pluginConfigs['deck@claude-mods'].options.motion).toBe(false)
@@ -169,7 +173,7 @@ test('a CRLF file stays CRLF; a BOM stays; an odd key order stays', async () => 
   const odd = { zeta: 1, pluginConfigs: {}, alpha: { b: 1, a: 2 } }
   await writeFile(team, `\uFEFF${jsonText(odd, '\r\n')}`)
   await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
-  await applyAll(accounts, catalog, staging, NOW)
+  await applyReviewed(NOW)
   const text = await readFile(team, 'utf8')
   expect(text.startsWith('\uFEFF')).toBe(true)
   expect(text.replace(/\r\n/g, '')).not.toContain('\n')
@@ -181,7 +185,7 @@ test('a CRLF file stays CRLF; a BOM stays; an odd key order stays', async () => 
 test('the backup holds the old text, named by the time', async () => {
   const before = await readFile(team, 'utf8')
   await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
-  await applyAll(accounts, catalog, staging, NOW)
+  await applyReviewed(NOW)
   expect(await backupsIn(team)).toEqual(['settings.json.mods-backup-20261127-140509'])
   expect(await readFile(`${team}.mods-backup-20261127-140509`, 'utf8')).toBe(before)
 })
@@ -192,7 +196,7 @@ test('7 applies leave the newest 5 backups and leave other files alone', async (
   await writeFile(join(dir, 'settings.json.mods-backup-notes.txt'), 'keep me too')
   for (let i = 0; i < 7; i++) {
     await stage(staging, 'team', 'deck@claude-mods', 'motion', i % 2 === 0 ? false : true, i % 2 === 0 ? true : false)
-    const done = await applyAll(accounts, catalog, staging, new Date(2026, 10, 27, 14, 0, i))
+    const done = await applyReviewed(new Date(2026, 10, 27, 14, 0, i))
     expect(done.applied).toEqual(['team'])
   }
   expect(await backupsIn(team)).toEqual([
@@ -208,9 +212,9 @@ test('7 applies leave the newest 5 backups and leave other files alone', async (
 
 test('two applies in the same second keep both backups', async () => {
   await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
-  await applyAll(accounts, catalog, staging, NOW)
+  await applyReviewed(NOW)
   await stage(staging, 'team', 'deck@claude-mods', 'motion', true, false)
-  await applyAll(accounts, catalog, staging, NOW)
+  await applyReviewed(NOW)
   expect(await backupsIn(team)).toHaveLength(2)
 })
 
@@ -218,9 +222,10 @@ test('a failure in one account does not block the other', async () => {
   await writeFile(personal, 'not json')
   await stage(staging, 'personal', 'deck@inline', 'motion', false, true)
   await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
-  const done = await applyAll(accounts, catalog, staging, NOW)
-  expect(done.applied).toEqual(['team'])
-  expect(done.problems.map(p => p.account)).toEqual(['personal'])
+  const r = await review(accounts, catalog, await readStaging(staging))
+  expect(r.problems.map(p => p.account)).toEqual(['personal'])
+  const done = await applyAll(accounts, catalog, staging, r.snapshot, NOW)
+  expect(done).toEqual({ applied: ['team'], problems: [] })
   expect((await readJson(team)).pluginConfigs['deck@claude-mods'].options.motion).toBe(false)
   const left = await readStaging(staging)
   expect(left.personal).toEqual({ 'deck@inline': { motion: false } })
@@ -229,7 +234,8 @@ test('a failure in one account does not block the other', async () => {
 
 test('a value staged again while applying is kept in staging', async () => {
   await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
-  const pending = applyAll(accounts, catalog, staging, NOW)
+  const { snapshot } = await review(accounts, catalog, await readStaging(staging))
+  const pending = applyAll(accounts, catalog, staging, snapshot, NOW)
   await stage(staging, 'team', 'deck@claude-mods', 'panels', 'limits', 'plan')
   await pending
   const left = await readStaging(staging)
@@ -257,9 +263,10 @@ test('a number elsewhere that JSON.parse cannot keep exactly: refused, file unch
   const text = '{\n  "big": 12345678901234567890,\n  "tiny": 0.10000000000000000555111,\n  "fine": 1.10,\n  "e": 1E3\n}\n'
   await writeFile(team, text)
   await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
-  const done = await applyAll(accounts, catalog, staging, NOW)
+  const r = await review(accounts, catalog, await readStaging(staging))
+  expect(r.problems[0]!.reason).toContain('12345678901234567890')
+  const done = await applyAll(accounts, catalog, staging, r.snapshot, NOW)
   expect(done.applied).toEqual([])
-  expect(done.problems[0]!.reason).toContain('12345678901234567890')
   expect(await readFile(team, 'utf8')).toBe(text)
 })
 
@@ -267,7 +274,7 @@ test('numbers that survive exactly are fine, in any spelling', async () => {
   const text = '{\n  "fine": 1.10,\n  "e": 1E3,\n  "neg": -0.5e-2,\n  "s": "12345678901234567890",\n  "max": 9007199254740991\n}\n'
   await writeFile(team, text)
   await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
-  expect((await applyAll(accounts, catalog, staging, NOW)).applied).toEqual(['team'])
+  expect((await applyReviewed(NOW)).applied).toEqual(['team'])
 })
 
 test('a backup that rotation cannot remove does not fail an Apply that was written', async () => {
@@ -276,7 +283,7 @@ test('a backup that rotation cannot remove does not fail an Apply that was writt
   await mkdir(join(dir, 'settings.json.mods-backup-20000101-000000', 'inside'), { recursive: true })
   for (let i = 2; i <= 6; i++) await writeFile(join(dir, `settings.json.mods-backup-2000010${i}-000000`), "old")
   await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
-  const done = await applyAll(accounts, catalog, staging, NOW)
+  const done = await applyReviewed(NOW)
   expect(done).toEqual({ applied: ['team'], problems: [] })
   expect((await readJson(team)).pluginConfigs['deck@claude-mods'].options.motion).toBe(false)
 })
@@ -296,7 +303,7 @@ test('a rename refused once while Claude saves a new permission: the permission 
     }
     return rename(from, to)
   }
-  const done = await applyAll(accounts, catalog, staging, NOW, { rename: flaky })
+  const done = await applyReviewed(NOW, { rename: flaky })
   expect(done).toEqual({ applied: ['team'], problems: [] })
   const after = await readJson(team)
   expect(after.permissions.allow).toContain('Bash(git log:*)')
@@ -307,4 +314,47 @@ test('a rename refused once while Claude saves a new permission: the permission 
   expect(await readFile(join(team, '..', backups[0]!), 'utf8')).toBe(jsonText(changed))
   // No temp file is left beside settings.json.
   expect((await readdir(join(team, '..'))).filter(n => n.includes('.tmp-'))).toEqual([])
+})
+
+test('an account the review refused is not written, even when its file is fixed before Apply', async () => {
+  await writeFile(personal, 'not json')
+  await stage(staging, 'personal', 'deck@inline', 'motion', false, true)
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  const r = await review(accounts, catalog, await readStaging(staging))
+  expect(r.problems.map(p => p.account)).toEqual(['personal'])
+  expect(Object.keys(r.snapshot)).toEqual(['team'])
+  // Fixed by hand while the review panel is open.
+  await writeFile(personal, jsonText(rich()))
+  const done = await applyAll(accounts, catalog, staging, r.snapshot, NOW)
+  expect(done).toEqual({ applied: ['team'], problems: [] })
+  expect(await readFile(personal, 'utf8')).toBe(jsonText(rich()))
+  expect(await backupsIn(personal)).toEqual([])
+  expect((await readStaging(staging)).personal).toEqual({ 'deck@inline': { motion: false } })
+})
+
+test('staging that moved since the review: nothing written, review again', async () => {
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  const r = await review(accounts, catalog, await readStaging(staging))
+  await stage(staging, 'team', 'deck@claude-mods', 'panels', 'limits', 'plan')
+  const before = await readFile(team, 'utf8')
+  const done = await applyAll(accounts, catalog, staging, r.snapshot, NOW)
+  expect(done.applied).toEqual([])
+  expect(done.problems).toEqual([{ account: 'team', reason: 'the changes moved since review, review again' }])
+  expect(await readFile(team, 'utf8')).toBe(before)
+  expect(await backupsIn(team)).toEqual([])
+})
+
+test('a value changed in staging since the review is refused too, and an empty snapshot writes nothing', async () => {
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  const r = await review(accounts, catalog, await readStaging(staging))
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', true, false)
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  await stage(staging, 'team', 'deck@claude-mods', 'panels', 'limits', 'plan')
+  await stage(staging, 'team', 'deck@claude-mods', 'panels', 'plan', 'plan')
+  // Back to what was reviewed: that is fine.
+  expect((await applyAll(accounts, catalog, staging, r.snapshot, NOW)).applied).toEqual(['team'])
+  await stage(staging, 'personal', 'deck@inline', 'motion', false, true)
+  const before = await readFile(personal, 'utf8')
+  expect(await applyAll(accounts, catalog, staging, {}, NOW)).toEqual({ applied: [], problems: [] })
+  expect(await readFile(personal, 'utf8')).toBe(before)
 })

@@ -1,4 +1,5 @@
 import type { AccountId } from './mods/accounts'
+import type { Snapshot } from './mods/apply'
 import type { ApplyResult, ModsView, ReviewResult } from './mods/service'
 import type { Change, View } from './store'
 
@@ -25,7 +26,8 @@ export type ModsApi = {
   stage(account: AccountId, mod: string, option: string, value: unknown): Promise<ModsView>
   discard(account?: AccountId): Promise<ModsView>
   review(): Promise<ReviewResult>
-  apply(): Promise<{ result: ApplyResult; view: ModsView }>
+  /** Writes what the review returned as `snapshot`, and nothing else. */
+  apply(snapshot: Snapshot): Promise<{ result: ApplyResult; view: ModsView }>
 }
 
 export const CH = {
@@ -43,4 +45,4 @@ export const CH = {
   modsApply: 'mods:apply',
 } as const
 
-export type { AccountId, ApplyResult, Change, ModsView, ReviewResult, View }
+export type { AccountId, ApplyResult, Change, ModsView, ReviewResult, Snapshot, View }

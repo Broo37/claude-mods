@@ -1,4 +1,4 @@
-import type { AccountId, ApplyResult, ModsApi, ModsView, ReviewResult } from './api'
+import type { AccountId, ApplyResult, ModsApi, ModsView, ReviewResult, Snapshot } from './api'
 import type { ModSpec, OptionSpec } from './mods/catalog'
 
 // The Mod settings tab: an account switch, one section per mod of this repo
@@ -44,6 +44,8 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
   let view: ModsView | null = null
   let account: AccountId = 'personal'
   let busy = false
+  // What the open review would write; Apply sends exactly this back.
+  let reviewed: Snapshot | null = null
 
   const stagedCount = (v: ModsView) =>
     (['personal', 'team'] as const).reduce((n, id) => n + Object.values(v.staged[id]).reduce((m, o) => m + Object.keys(o).length, 0), 0)
@@ -190,6 +192,7 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
     const okAccounts = new Set(r.rows.map(row => row.account).filter(a => !r.problems.some(p => p.account === a)))
     const checks = okAccounts.size > 0 ? el('p', { class: 'checks-ok' }, `Checks passed for ${[...okAccounts].map(labelOf).join(' and ')}.`) : ''
     body.replaceChildren(table, ...problems, checks)
+    reviewed = r.snapshot
     applyButton.disabled = okAccounts.size === 0
     panel.hidden = false
     applyButton.focus()
@@ -221,15 +224,20 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
     applied.hidden = true
     take(await api.discard())
   })
-  $('review-cancel').addEventListener('click', () => {
+  const closeReview = () => {
     panel.hidden = true
-  })
+    reviewed = null
+  }
+  $('review-cancel').addEventListener('click', closeReview)
   panel.addEventListener('keydown', e => {
-    if (e.key === 'Escape') panel.hidden = true
+    if (e.key === 'Escape') closeReview()
   })
   applyButton.addEventListener('click', async () => {
+    if (reviewed === null) return
     applyButton.disabled = true
-    const { result, view: v } = await api.apply()
+    const snapshot = reviewed
+    reviewed = null
+    const { result, view: v } = await api.apply(snapshot)
     panel.hidden = true
     take(v)
     showApplied(result)
