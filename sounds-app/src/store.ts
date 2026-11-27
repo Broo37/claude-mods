@@ -110,7 +110,7 @@ export const tempPathFor = (path: string) => {
   return `${path}.tmp-${process.pid}-${writes}-${randomBytes(4).toString('hex')}`
 }
 
-export async function writeWhole(path: string, text: string) {
+export async function writeWhole(path: string, text: string | Uint8Array) {
   await mkdir(dirname(path), { recursive: true })
   const temp = tempPathFor(path)
   try {

@@ -1,11 +1,11 @@
-import { readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
-import { isRetryableRename, readText, RENAME_TRIES, renamePause, tempPathFor, writeWhole } from '../store'
+import { isRetryableRename, RENAME_TRIES, renamePause, tempPathFor, writeWhole } from '../store'
 import { ACCOUNT_IDS } from './accounts'
 import type { Account, AccountId } from './accounts'
 import type { ModSpec, OptionSpec } from './catalog'
-import { isObject, parseJson, same } from './json'
+import { duplicateKey, hasNegativeZero, isObject, parseJson, same } from './json'
 import { readStaging, updateStaging } from './staging'
 import type { Staged } from './staging'
 
@@ -107,6 +107,30 @@ export function onlyAt(old: unknown, next: unknown, path: string[], allowed: str
 
 type Plan = { problem?: string; text?: string }
 
+// settings.json as bytes: compared and backed up exactly as they are on disk.
+type Raw = { bytes: Buffer | null; isUnreadable: boolean }
+
+async function readRaw(path: string): Promise<Raw> {
+  try {
+    return { bytes: await readFile(path), isUnreadable: false }
+  } catch (error) {
+    return { bytes: null, isUnreadable: (error as NodeJS.ErrnoException).code !== 'ENOENT' }
+  }
+}
+
+const sameBytes = (a: Raw, b: Raw) => a.isUnreadable === b.isUnreadable && (a.bytes === null ? b.bytes === null : b.bytes !== null && a.bytes.equals(b.bytes))
+
+// Fatal: a byte that isn't UTF-8 throws instead of turning into U+FFFD, which
+// the write would then make permanent. The BOM is kept in the text.
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+const decoded = (bytes: Buffer): string | null => {
+  try {
+    return utf8.decode(bytes)
+  } catch {
+    return null
+  }
+}
+
 // A number literal as sign, significant digits and exponent, so "1.10",
 // "1.1" and "11e-1" compare equal and "12345678901234567890" does not equal
 // what JSON.parse makes of it (12345678901234567000).
@@ -134,10 +158,14 @@ export function inexactNumber(text: string): string | null {
   return null
 }
 
-// Everything but the write: the four checks on one text of settings.json.
-function planFor(text: string | null, isUnreadable: boolean, entries: Entry[]): Plan {
+// Everything but the write: the four checks on one copy of settings.json,
+// after refusing what can't be handed back exactly (not UTF-8, a duplicate
+// key, a -0, a number JSON.parse rounds).
+function planFor({ bytes, isUnreadable }: Raw, entries: Entry[]): Plan {
   if (isUnreadable) return { problem: "can't read settings.json right now (another program holds it); try again" }
-  if (text === null) return { problem: 'settings.json is not there; start Claude in this account once first' }
+  if (bytes === null) return { problem: 'settings.json is not there; start Claude in this account once first' }
+  const text = decoded(bytes)
+  if (text === null) return { problem: "settings.json is not valid UTF-8; this app can't keep it exactly, nothing written" }
   let old: unknown
   try {
     old = parseJson(text)
@@ -145,8 +173,12 @@ function planFor(text: string | null, isUnreadable: boolean, entries: Entry[]): 
     return { problem: "can't read settings.json (it isn't valid JSON); fix it first" }
   }
   if (!isObject(old)) return { problem: "can't read settings.json (it isn't a JSON object); fix it first" }
-  // Checks 3 and 4 compare parsed values, which can't see a number JSON.parse
-  // rounded; writing it back would change the file outside the option paths.
+  // Checks 3 and 4 compare parsed values, which can't see a key JSON.parse
+  // dropped, a -0 or a number it rounded; writing it back would change the
+  // file outside the option paths.
+  const twice = duplicateKey(text)
+  if (twice !== null) return { problem: `settings.json has a duplicate key "${twice}"; fix it first, nothing written` }
+  if (hasNegativeZero(text)) return { problem: 'settings.json holds a -0, which would be written back as 0; nothing written' }
   const inexact = inexactNumber(text)
   if (inexact !== null) return { problem: `settings.json holds a number this app can't keep exactly (${inexact}); nothing written` }
 
@@ -198,17 +230,18 @@ export async function review(accounts: Account[], catalog: ModSpec[], staged: St
   for (const account of accounts) {
     const entries = entriesOf(account, catalog, staged)
     if (entries.length === 0) continue
-    const { text, isUnreadable } = await readText(account.settingsPath)
+    const raw = await readRaw(account.settingsPath)
+    const text = raw.bytes === null ? null : decoded(raw.bytes)
     let settings: unknown
     try {
       settings = text === null ? undefined : parseJson(text)
     } catch {
       settings = undefined
     }
+    const { problem } = planFor(raw, entries)
     for (const e of entries) {
       rows.push({ account: account.id, mod: e.mod?.name ?? e.key, option: e.option, from: currentValue(settings, e.key, e.option, e.spec), to: e.value })
     }
-    const { problem } = planFor(text, isUnreadable, entries)
     if (problem !== undefined) problems.push({ account: account.id, reason: problem })
     else snapshot[account.id] = structuredClone(staged[account.id])
   }
@@ -221,13 +254,13 @@ export const stampOf = (d: Date) => `${d.getFullYear()}${two(d.getMonth() + 1)}$
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 // The old text, kept as <file>.mods-backup-yyyyMMdd-HHmmss[-n]; returns its path.
-async function backUp(settingsPath: string, text: string, now: Date): Promise<string> {
+async function backUp(settingsPath: string, bytes: Buffer, now: Date): Promise<string> {
   const dir = dirname(settingsPath)
   const names = new Set(await readdir(dir))
   const base = `${basename(settingsPath)}.mods-backup-${stampOf(now)}`
   let name = base
   for (let n = 2; names.has(name); n++) name = `${base}-${n}`
-  await writeWhole(join(dir, name), text)
+  await writeWhole(join(dir, name), bytes)
   return join(dir, name)
 }
 
@@ -261,17 +294,16 @@ async function applyAccount(account: Account, entries: Entry[], now: Date, io: A
   const move = io.rename ?? rename
   const path = account.settingsPath
   for (let plans = 0; plans < PLAN_TRIES; plans++) {
-    const first = await readText(path)
-    const plan = planFor(first.text, first.isUnreadable, entries)
+    const first = await readRaw(path)
+    const plan = planFor(first, entries)
     if (plan.problem !== undefined) return plan.problem
-    const backup = await backUp(path, first.text!, now)
+    const backup = await backUp(path, first.bytes!, now)
     const temp = tempPathFor(path)
     let isWritten = false
     try {
       await writeFile(temp, plan.text!, 'utf8')
       for (let tries = 0; ; tries++) {
-        const fresh = await readText(path)
-        if (fresh.isUnreadable || fresh.text !== first.text) break
+        if (!sameBytes(await readRaw(path), first)) break
         try {
           await move(temp, path)
           isWritten = true

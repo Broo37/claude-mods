@@ -358,3 +358,54 @@ test('a value changed in staging since the review is refused too, and an empty s
   expect(await applyAll(accounts, catalog, staging, {}, NOW)).toEqual({ applied: [], problems: [] })
   expect(await readFile(personal, 'utf8')).toBe(before)
 })
+
+// A file the app can't hand back exactly is refused whole: nothing written,
+// no backup, the reason in the review and staging kept.
+const refusedWith = async (content: string | Uint8Array, why: string) => {
+  await writeFile(team, content)
+  await rm(staging, { force: true })
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  const r = await review(accounts, catalog, await readStaging(staging))
+  expect(r.problems).toEqual([{ account: 'team', reason: expect.stringContaining(why) }])
+  expect(r.snapshot).toEqual({})
+  // Even a snapshot naming the account (an older review) does not write it.
+  const done = await applyAll(accounts, catalog, staging, { team: { 'deck@claude-mods': { motion: false } } }, NOW)
+  expect(done.applied).toEqual([])
+  expect(done.problems).toEqual([{ account: 'team', reason: expect.stringContaining(why) }])
+  expect([...await readFile(team)]).toEqual([...(typeof content === 'string' ? new TextEncoder().encode(content) : content)])
+  expect(await backupsIn(team)).toEqual([])
+}
+
+test('settings.json that is not valid UTF-8 is refused', async () => {
+  const bytes = new Uint8Array([...new TextEncoder().encode('{\n  "name": "caf'), 0xe9, ...new TextEncoder().encode('"\n}\n')])
+  await refusedWith(bytes, 'UTF-8')
+})
+
+test('a duplicate key in any object is refused, however it is spelled', async () => {
+  await refusedWith('{\n  "model": "opus",\n  "model": "sonnet"\n}\n', 'duplicate key "model"')
+  await refusedWith('{\n  "a": { "x": 1, "y": [ { "k": 1, "k": 2 } ] }\n}\n', 'duplicate key "k"')
+  await refusedWith('{\n  "model": "opus",\n  "\u006dodel": "sonnet"\n}\n', 'duplicate key "model"')
+})
+
+test('the same key in different objects, or key-like text in a string, is fine', async () => {
+  await writeFile(team, '{\n  "a": { "x": 1 },\n  "b": { "x": 2 },\n  "s": "\\"s\\": 1, \\"a\\": 2",\n  "l": [ { "x": 1 }, { "x": 2 } ]\n}\n')
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  expect((await applyReviewed(NOW)).applied).toEqual(['team'])
+})
+
+test('a -0 anywhere is refused; "-0" in a string and -0.5 are fine', async () => {
+  await refusedWith('{\n  "n": -0\n}\n', '-0')
+  await refusedWith('{\n  "deep": [ 1, -0.0e3 ]\n}\n', '-0')
+  await rm(staging, { force: true })
+  await writeFile(team, '{\n  "s": "-0",\n  "n": -0.5\n}\n')
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  expect((await applyReviewed(NOW)).applied).toEqual(['team'])
+})
+
+test('the backup holds the raw bytes of the file replaced', async () => {
+  const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('{\r\n  "e": "é \u{1F600}"\r\n}\r\n')])
+  await writeFile(team, bytes)
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  expect((await applyReviewed(NOW)).applied).toEqual(['team'])
+  expect(new Uint8Array(await readFile(`${team}.mods-backup-20261127-140509`))).toEqual(bytes)
+})
