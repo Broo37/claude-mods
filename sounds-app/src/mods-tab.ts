@@ -1,5 +1,6 @@
 import type { AccountId, ApplyResult, ModsApi, ModsView, ReviewResult, Snapshot } from './api'
 import type { ModSpec, OptionSpec } from './mods/catalog'
+import { loadMods } from './startup'
 
 // The Mod settings tab: an account switch, one section per mod of this repo
 // with options, and a bar of staged changes. Every edit only stages (main
@@ -33,6 +34,7 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
   const path = $('account-path')
   const problem = $('account-problem')
   const applied = $('applied')
+  const loadError = $('mods-error')
   const count = $('staged-count')
   const reviewButton = $<HTMLButtonElement>('review')
   const discardButton = $<HTMLButtonElement>('discard')
@@ -42,6 +44,7 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
   const accountButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-account]')]
 
   let view: ModsView | null = null
+  let isLoaded = false
   let account: AccountId = 'personal'
   let busy = false
   // What the open review would write; Apply sends exactly this back.
@@ -249,9 +252,20 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
   })
 
   return {
-    async refresh() {
-      take(await api.view())
+    /** Never throws: a failure shows in this tab only. */
+    async refresh(): Promise<boolean> {
+      isLoaded = await loadMods(() => api.view(), take, message => {
+        loadError.hidden = message === null
+        loadError.querySelector('span')!.textContent = message ?? ''
+        // Nothing to review or discard from a tab that didn't load; draw() sets them again.
+        if (message !== null) {
+          reviewButton.disabled = true
+          discardButton.disabled = true
+        }
+      })
+      return isLoaded
     },
+    isLoaded: () => isLoaded,
     sections: () => list.querySelectorAll('section.mod').length,
     openReview,
   }

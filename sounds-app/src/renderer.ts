@@ -4,6 +4,7 @@ import { isMutedNow } from '../../sounds/hooks/settings-file'
 import type { Change, ModsApi, SoundsApi, View } from './api'
 import { EXPLAIN } from './explain'
 import { modsTab } from './mods-tab'
+import { startTabs } from './startup'
 
 // The window, two tabs. Sounds: moments on the left, the chosen one on the
 // right, the master switch and mute on top. Mod settings: see mods-tab.ts.
@@ -329,8 +330,9 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
     if (b.dataset.tab === 'mods') void mods.refresh()
   })
 }
+// A Mod settings tab that failed to load tries again on focus, whichever tab shows.
 window.addEventListener('focus', () => {
-  if (tab === 'mods') void mods.refresh()
+  if (tab === 'mods' || !mods.isLoaded()) void mods.refresh()
 })
 showTab(startTab)
 
@@ -338,8 +340,9 @@ api.onOutsideChange(take)
 // "Muted until" runs out on its own: the top bar follows the clock.
 setInterval(drawTop, 15_000)
 
-void Promise.all([api.view(), mods.refresh()]).then(async ([v]) => {
-  take(v)
+// Sounds draws from its own request; a Mod settings tab that can't load
+// shows its error there and never keeps the Sounds tab from drawing.
+void startTabs({ sounds: () => api.view(), takeSounds: take, mods: () => mods.refresh() }).then(async () => {
   const rows = moments.querySelectorAll('.row').length
   // A check run opens the Mod settings tab too and counts its sections.
   if (isCheck) showTab('mods')
