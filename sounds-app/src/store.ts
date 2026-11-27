@@ -1,0 +1,120 @@
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+
+import { eventOf } from '../../sounds/hooks/events'
+import { defaults, parseDuration, parseSounds, showSounds, withEvent } from '../../sounds/hooks/settings-file'
+import type { Sounds } from '../../sounds/hooks/settings-file'
+
+// sounds.json as the window sees it, and every change the window makes to it.
+// The file is shared with /sound and the player: each change reads it again,
+// applies one change, and writes the whole text through a temp file and a
+// rename, so an edit made in between is kept and nobody reads half a file.
+
+export type HooksPaths = { sounds: string; muted: string }
+
+export type Change =
+  | { kind: 'event'; key: string; on?: boolean; clip?: string }
+  | { kind: 'enabled'; value: boolean }
+  /** null: muted until unmuted, i.e. the master switch off. */
+  | { kind: 'mute'; duration: string | null }
+  | { kind: 'unmute' }
+  | { kind: 'folder'; path: string }
+
+export type View = { sounds: Sounds; isBad: boolean; clips: string[]; isFolderMissing: boolean; isMuteFile: boolean }
+
+export const pathsFor = (home: string): HooksPaths => ({
+  sounds: join(home, '.claude', 'hooks', 'sounds.json'),
+  muted: join(home, '.claude', 'hooks', 'sounds.muted'),
+})
+
+/** The file's text; null when it isn't there or can't be read. */
+export const readText = (path: string): Promise<string | null> => readFile(path, 'utf8').catch(() => null)
+
+const exists = (path: string) => stat(path).then(
+  () => true,
+  () => false,
+)
+
+async function clipsIn(folder: string): Promise<{ clips: string[]; isFolderMissing: boolean }> {
+  try {
+    const entries = await readdir(folder, { withFileTypes: true })
+    const clips = entries
+      .filter(e => e.isFile() && e.name.toLowerCase().endsWith('.mp3'))
+      .map(e => e.name)
+      .sort((a, b) => a.localeCompare(b))
+    return { clips, isFolderMissing: false }
+  } catch {
+    return { clips: [], isFolderMissing: true }
+  }
+}
+
+async function viewOf(p: HooksPaths, text: string | null): Promise<View> {
+  const { sounds, isBad } = parseSounds(text)
+  return { sounds, isBad, ...(await clipsIn(sounds.folder)), isMuteFile: await exists(p.muted) }
+}
+
+export const readView = async (p: HooksPaths): Promise<View> => viewOf(p, await readText(p.sounds))
+
+async function writeWhole(path: string, text: string) {
+  await mkdir(dirname(path), { recursive: true })
+  const temp = `${path}.tmp-${process.pid}`
+  try {
+    await writeFile(temp, text, 'utf8')
+    await rename(temp, path)
+  } finally {
+    await rm(temp, { force: true })
+  }
+}
+
+/** The sounds after one change; null when the change says nothing to do. */
+export function changed(s: Sounds, c: Change, now: number): Sounds | null {
+  switch (c.kind) {
+    case 'event': {
+      if (eventOf(c.key) === undefined) return null
+      const edit: { on?: boolean; clip?: string } = {}
+      if (typeof c.on === 'boolean') edit.on = c.on
+      if (typeof c.clip === 'string') edit.clip = c.clip
+      return withEvent(s, c.key, edit)
+    }
+    case 'enabled':
+      return { ...s, enabled: c.value }
+    case 'mute': {
+      if (c.duration === null) return { ...s, enabled: false }
+      const ms = parseDuration(c.duration)
+      return ms === null ? null : { ...s, mutedUntil: now + ms }
+    }
+    case 'unmute':
+      return { ...s, enabled: true, mutedUntil: null }
+    case 'folder':
+      return c.path.trim() === '' ? null : { ...s, folder: c.path }
+  }
+  return null
+}
+
+// A bad file is never written over: the window shows it and offers Reset.
+export async function applyChange(p: HooksPaths, c: Change, now: number): Promise<View> {
+  const text = await readText(p.sounds)
+  const { sounds, isBad } = parseSounds(text)
+  if (isBad) return viewOf(p, text)
+  const next = changed(sounds, c, now)
+  if (next === null) return viewOf(p, text)
+  const nextText = showSounds(next)
+  if (nextText !== text) await writeWhole(p.sounds, nextText)
+  return viewOf(p, nextText)
+}
+
+// As the mod does: the unreadable text is kept as sounds.json.bad, then the
+// defaults go in. A file that reads fine is left alone.
+export async function resetBad(p: HooksPaths): Promise<View> {
+  const text = await readText(p.sounds)
+  if (text === null || !parseSounds(text).isBad) return viewOf(p, text)
+  await writeWhole(`${p.sounds}.bad`, text)
+  const fresh = showSounds(defaults())
+  await writeWhole(p.sounds, fresh)
+  return viewOf(p, fresh)
+}
+
+export async function removeMuteFile(p: HooksPaths): Promise<View> {
+  await rm(p.muted, { force: true })
+  return readView(p)
+}
