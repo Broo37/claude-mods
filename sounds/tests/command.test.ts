@@ -289,6 +289,15 @@ test('/sound app says what opening the window said', async () => {
   expect(opened).toBe(1)
 })
 
+test('/sound app leaves a bad sounds.json exactly as it is, with no .bad', async () => {
+  const w = fake()
+  w.files.set(P.sounds, '{ not json')
+  const io: Io = { ...w.io, openApp: async () => 'Opening the sounds app.' }
+  expect(await runSound(io, P, 'app')).toBe('Opening the sounds app.')
+  expect(w.files.get(P.sounds)).toBe('{ not json')
+  expect(w.files.has(`${P.sounds}.bad`)).toBe(false)
+})
+
 test('/sound app without a way to open it says so', async () => {
   const w = fake()
   expect(await runSound(w.io, P, 'app')).toBe('The sounds app opens from Claude Code only.')

@@ -289,6 +289,9 @@ const change = (io: Io, p: Paths, e: SoundEvent, edit: { on?: boolean; clip?: st
 
 export async function runSound(io: Io, p: Paths, args: string): Promise<string> {
   const [verb = '', key = '', ...rest] = args.trim().split(/\s+/).filter(w => w !== '')
+  // The window reads the file itself and offers Reset on a bad one: opening
+  // it must not run the repairing load, which would set a bad file aside.
+  if (verb.toLowerCase() === 'app') return io.openApp === undefined ? 'The sounds app opens from Claude Code only.' : io.openApp()
   let s = await loadSounds(io, p)
 
   switch (verb.toLowerCase()) {
@@ -311,8 +314,6 @@ export async function runSound(io: Io, p: Paths, args: string): Promise<string> 
       await update(io, p, s => ({ ...s, enabled: true, mutedUntil: null }))
       if (await io.exists(p.muted)) await io.remove(p.muted)
       return 'Sounds are back on.'
-    case 'app':
-      return io.openApp === undefined ? 'The sounds app opens from Claude Code only.' : io.openApp()
   }
 
   const e = eventOf(key)

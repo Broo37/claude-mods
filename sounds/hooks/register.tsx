@@ -123,6 +123,8 @@ export const register: Register = on => {
     paths ??= await setUp($)
     const io = ioOf($, paths)
     const text = await runSound(io, paths, e.args)
+    // /sound app leaves sounds.json to the window: no repairing load here.
+    if (e.args.trim().split(/\s+/)[0]?.toLowerCase() === 'app') return { text }
     const sounds = await loadSounds(io, paths)
     await followFile($, sounds.enabled)
     return { text }
