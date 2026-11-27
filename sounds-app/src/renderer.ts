@@ -15,6 +15,7 @@ const master = $<HTMLInputElement>('master')
 const status = $('status')
 const unmute = $<HTMLButtonElement>('unmute')
 const bad = $('bad')
+const unreadable = $('unreadable')
 const muteFile = $('mutefile')
 const removeMute = $<HTMLButtonElement>('remove-mutefile')
 const moments = $('moments')
@@ -77,13 +78,18 @@ const hhmm = (ms: number) => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
+// No edit while the file is bad, or can't be read right now.
+const isLocked = () => view === null || view.isBad || view.isUnreadable
+
 async function send(c: Change) {
-  if (view?.isBad) return
+  if (isLocked()) return
   take(await api.change(c))
 }
 
 function take(v: View) {
-  view = v
+  // A file that can't be read just now shows the settings last seen, locked,
+  // not the defaults main falls back to; main keeps polling until it reads.
+  view = v.isUnreadable && view !== null ? { ...view, isBad: false, isUnreadable: true } : v
   // A bad file plays nothing from the window either.
   if (v.isBad && playing !== null) {
     audio.pause()
@@ -101,7 +107,7 @@ const settingOf = (key: string) => view?.sounds.events[key] ?? { on: false, clip
 const isMissing = (clip: string) => clip !== '' && view !== null && !view.clips.includes(clip)
 
 function switchFor(e: SoundEvent, extra = '') {
-  const input = el('input', { type: 'checkbox', checked: settingOf(e.key).on, disabled: view?.isBad ?? true })
+  const input = el('input', { type: 'checkbox', checked: settingOf(e.key).on, disabled: isLocked() })
   input.setAttribute('aria-label', `${e.label}: on or off`)
   input.addEventListener('click', ev => ev.stopPropagation())
   input.addEventListener('change', () => void send({ kind: 'event', key: e.key, on: input.checked }))
@@ -169,7 +175,7 @@ function drawMoments() {
 
 function playButton(clip: string, isDisabled = false) {
   const isPlaying = playing === clip
-  const b = el('button', { class: `play${isPlaying ? ' playing' : ''}`, disabled: isDisabled || (view?.isBad ?? true) }, isPlaying ? '■ Stop' : '▶ Play')
+  const b = el('button', { class: `play${isPlaying ? ' playing' : ''}`, disabled: isDisabled || isLocked() }, isPlaying ? '■ Stop' : '▶ Play')
   b.setAttribute('aria-label', `${isPlaying ? 'Stop' : 'Play'} ${clip}`)
   b.addEventListener('click', () => play(clip))
   return b
@@ -190,7 +196,7 @@ function picture(lines: string[]) {
 function clipGrid(current: string) {
   if (view === null) return el('div')
   const folder = view.sounds.folder
-  const change = el('button', { disabled: view.isBad }, 'Change…')
+  const change = el('button', { disabled: isLocked() }, 'Change…')
   change.addEventListener('click', async () => take(await api.pickFolder()))
   const head = el('div', { class: 'folder' }, el('span', { class: 'folder-label' }, 'Clips folder'), el('code', { class: 'path', title: folder }, folder), change)
 
@@ -199,7 +205,7 @@ function clipGrid(current: string) {
 
   const cards = view.clips.map(clip => {
     const isCurrent = clip === current
-    const use = el('button', { class: 'use', disabled: isCurrent || view!.isBad }, isCurrent ? 'In use' : 'Use')
+    const use = el('button', { class: 'use', disabled: isCurrent || isLocked() }, isCurrent ? 'In use' : 'Use')
     use.addEventListener('click', () => void send({ kind: 'event', key: selected, on: true, clip }))
     return el(
       'div',
@@ -253,22 +259,26 @@ function drawTop() {
   const s = view.sounds
   const now = Date.now()
   master.checked = s.enabled
-  master.disabled = view.isBad
+  master.disabled = isLocked()
   const muted = isMutedNow(s, now)
-  status.textContent = view.isBad
+  status.textContent = view.isUnreadable
+    ? "Can't read sounds.json right now"
+    : view.isBad
     ? "Can't read sounds.json"
     : !s.enabled
     ? 'Off until you unmute'
     : s.mutedUntil !== null && now < s.mutedUntil
       ? `Muted until ${hhmm(s.mutedUntil)}`
       : 'Sounds are on'
-  status.className = `status${muted || view.isBad ? ' muted' : ''}`
-  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-mute]')) b.disabled = view.isBad
-  unmute.disabled = view.isBad || !muted
-  removeMute.disabled = view.isBad
+  status.className = `status${muted || isLocked() ? ' muted' : ''}`
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-mute]')) b.disabled = isLocked()
+  unmute.disabled = isLocked() || !muted
+  removeMute.disabled = isLocked()
   bad.hidden = !view.isBad
+  unreadable.hidden = !view.isUnreadable
   muteFile.hidden = !view.isMuteFile
   document.body.classList.toggle('is-bad', view.isBad)
+  document.body.classList.toggle('is-unreadable', view.isUnreadable)
 }
 
 function draw() {

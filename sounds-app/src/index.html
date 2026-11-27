@@ -32,6 +32,9 @@
       <span><b>sounds.json can't be read</b>, so editing is off. Reset keeps the text as <code>sounds.json.bad</code>, then starts with every sound off.</span>
       <button id="reset" class="danger-button">Reset</button>
     </div>
+    <div id="unreadable" class="banner warn" role="status" hidden>
+      <span>sounds.json can't be read right now; retrying</span>
+    </div>
     <div id="mutefile" class="banner warn" hidden>
       <span>The mute file <code>sounds.muted</code> is there: no sound plays while it is, whatever is set below.</span>
       <button id="remove-mutefile">Remove it</button>

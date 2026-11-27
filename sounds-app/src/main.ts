@@ -60,7 +60,9 @@ const notFound = () => new Response('not found', { status: 404 })
 async function serveClip(request: Request): Promise<Response> {
   const name = clipNameOf(request.url)
   if (name === null) return notFound()
-  const { sounds } = await readView(paths)
+  const { sounds, isUnreadable } = await readView(paths)
+  // Unreadable, the folder is the default one, not the user's.
+  if (isUnreadable) return notFound()
   const path = await checkedClip(sounds.folder, name)
   if (path === null) return notFound()
   return net.fetch(pathToFileURL(path).toString(), { headers: request.headers })

@@ -199,3 +199,42 @@ test('writes from outside the queue at once each land, with no temp left', async
   expect(texts).toContain(await textOf(p.sounds))
   expect(await readdir(join(home, '.claude', 'hooks'))).toEqual(['sounds.json'])
 })
+
+// A read that fails the way Windows does while another process holds the file.
+const failing = (code: string) => async (path: string) => {
+  if (path === p.sounds) throw Object.assign(new Error(`${code}: resource busy or locked, open '${path}'`), { code })
+  return readFile(path, 'utf8')
+}
+
+test('a read error other than a missing file is flagged unreadable, not missing', async () => {
+  const before = showSounds(withEvent(withFolder(), 'finished', { on: true, clip: 'a.mp3' }))
+  await writeFile(p.sounds, before)
+  const v = await readView(p, failing('EBUSY'))
+  expect(v.isUnreadable).toBe(true)
+  expect(v.isBad).toBe(false)
+  expect((await readView(p)).isUnreadable).toBe(false)
+})
+
+test('a missing file is not unreadable', async () => {
+  expect((await readView(p)).isUnreadable).toBe(false)
+  expect((await readView(p, failing('ENOENT'))).isUnreadable).toBe(false)
+})
+
+test('a change while the file is unreadable is refused and writes nothing', async () => {
+  const before = showSounds(withEvent(withFolder(), 'finished', { on: true, clip: 'a.mp3' }))
+  await writeFile(p.sounds, before)
+  for (const code of ['EBUSY', 'EPERM', 'EACCES']) {
+    const v = await applyChange(p, { kind: 'event', key: 'question', on: true }, NOW, failing(code))
+    expect(v.isUnreadable).toBe(true)
+    expect(await textOf(p.sounds)).toBe(before)
+  }
+  expect(await readdir(join(home, '.claude', 'hooks'))).toEqual(['sounds.json'])
+})
+
+test('reset while the file is unreadable is refused and writes nothing', async () => {
+  await writeFile(p.sounds, '{ bad')
+  const v = await resetBad(p, failing('EBUSY'))
+  expect(v.isUnreadable).toBe(true)
+  expect(await textOf(p.sounds)).toBe('{ bad')
+  expect(await exists(`${p.sounds}.bad`)).toBe(false)
+})

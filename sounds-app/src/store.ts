@@ -21,15 +21,42 @@ export type Change =
   | { kind: 'unmute' }
   | { kind: 'folder'; path: string }
 
-export type View = { sounds: Sounds; isBad: boolean; clips: string[]; isFolderMissing: boolean; isMuteFile: boolean }
+export type View = {
+  sounds: Sounds
+  isBad: boolean
+  /**
+   * The file is there but could not be read just now (Windows: another
+   * process holds it, EBUSY or EPERM). `sounds` are then the defaults, not the
+   * user's; no change is made until a read works again.
+   */
+  isUnreadable: boolean
+  clips: string[]
+  isFolderMissing: boolean
+  isMuteFile: boolean
+}
+
+/** Reads a file's text; throws as fs.readFile does. Tests hand in their own. */
+export type ReadFile = (path: string) => Promise<string>
+
+const nodeRead: ReadFile = path => readFile(path, 'utf8')
 
 export const pathsFor = (home: string): HooksPaths => ({
   sounds: join(home, '.claude', 'hooks', 'sounds.json'),
   muted: join(home, '.claude', 'hooks', 'sounds.muted'),
 })
 
-/** The file's text; null when it isn't there or can't be read. */
-export const readText = (path: string): Promise<string | null> => readFile(path, 'utf8').catch(() => null)
+type Read = { text: string | null; isUnreadable: boolean }
+
+// Only a file that isn't there is missing (text null); any other error is a
+// file that can't be read right now, which must never be taken for missing:
+// the next change would write the defaults over the user's settings.
+export async function readText(path: string, read: ReadFile = nodeRead): Promise<Read> {
+  try {
+    return { text: await read(path), isUnreadable: false }
+  } catch (error) {
+    return { text: null, isUnreadable: (error as NodeJS.ErrnoException).code !== 'ENOENT' }
+  }
+}
 
 const exists = (path: string) => stat(path).then(
   () => true,
@@ -49,12 +76,14 @@ async function clipsIn(folder: string): Promise<{ clips: string[]; isFolderMissi
   }
 }
 
-async function viewOf(p: HooksPaths, text: string | null): Promise<View> {
+async function viewOf(p: HooksPaths, { text, isUnreadable }: Read): Promise<View> {
   const { sounds, isBad } = parseSounds(text)
-  return { sounds, isBad, ...(await clipsIn(sounds.folder)), isMuteFile: await exists(p.muted) }
+  return { sounds, isBad, isUnreadable, ...(await clipsIn(sounds.folder)), isMuteFile: await exists(p.muted) }
 }
 
-export const readView = async (p: HooksPaths): Promise<View> => viewOf(p, await readText(p.sounds))
+const readable = (text: string): Read => ({ text, isUnreadable: false })
+
+export const readView = async (p: HooksPaths, read?: ReadFile): Promise<View> => viewOf(p, await readText(p.sounds, read))
 
 // Windows refuses a rename onto a file someone else is reading or replacing
 // at that instant (EPERM, EBUSY, EACCES); it clears within a few ms.
@@ -120,30 +149,34 @@ const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
 }
 
 // A bad file is never written over: the window shows it and offers Reset.
-export const applyChange = (p: HooksPaths, c: Change, now: number): Promise<View> => inTurn(() => applyOne(p, c, now))
+// A file that can't be read right now is not written either.
+export const applyChange = (p: HooksPaths, c: Change, now: number, read?: ReadFile): Promise<View> => inTurn(() => applyOne(p, c, now, read))
 
-async function applyOne(p: HooksPaths, c: Change, now: number): Promise<View> {
-  const text = await readText(p.sounds)
+async function applyOne(p: HooksPaths, c: Change, now: number, read?: ReadFile): Promise<View> {
+  const got = await readText(p.sounds, read)
+  if (got.isUnreadable) return viewOf(p, got)
+  const { text } = got
   const { sounds, isBad } = parseSounds(text)
-  if (isBad) return viewOf(p, text)
+  if (isBad) return viewOf(p, got)
   const next = changed(sounds, c, now)
-  if (next === null) return viewOf(p, text)
+  if (next === null) return viewOf(p, got)
   const nextText = showSounds(next)
   if (nextText !== text) await writeWhole(p.sounds, nextText)
-  return viewOf(p, nextText)
+  return viewOf(p, readable(nextText))
 }
 
 // As the mod does: the unreadable text is kept as sounds.json.bad, then the
 // defaults go in. A file that reads fine is left alone.
-export const resetBad = (p: HooksPaths): Promise<View> => inTurn(() => resetOne(p))
+export const resetBad = (p: HooksPaths, read?: ReadFile): Promise<View> => inTurn(() => resetOne(p, read))
 
-async function resetOne(p: HooksPaths): Promise<View> {
-  const text = await readText(p.sounds)
-  if (text === null || !parseSounds(text).isBad) return viewOf(p, text)
+async function resetOne(p: HooksPaths, read?: ReadFile): Promise<View> {
+  const got = await readText(p.sounds, read)
+  const { text } = got
+  if (text === null || !parseSounds(text).isBad) return viewOf(p, got)
   await writeWhole(`${p.sounds}.bad`, text)
   const fresh = showSounds(defaults())
   await writeWhole(p.sounds, fresh)
-  return viewOf(p, fresh)
+  return viewOf(p, readable(fresh))
 }
 
 export async function removeMuteFile(p: HooksPaths): Promise<View> {
