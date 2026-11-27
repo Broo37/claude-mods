@@ -350,6 +350,9 @@ void startTabs({ sounds: () => api.view(), takeSounds: take, mods: () => mods.re
   const sections = mods.sections()
   showTab(startTab)
   // --review (checks only): the picture shows the review panel.
+  // --focus <mod> (checks only): the picture shows that mod's section at the top.
+  const focus = params.get('focus')
+  if (isCheck && startTab === 'mods' && focus !== null) mods.focus(focus)
   if (isCheck && startTab === 'mods' && params.get('review') === '1') await mods.openReview()
   api.ready(rows, sections)
 })

@@ -286,6 +286,12 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
     sections: () => list.querySelectorAll('section.mod').length,
     /** Starts the previews' loop again once the tab shows. */
     wake: () => loop.wake(),
+    /** Scrolls a mod's section to the top of the list (checks: --focus). */
+    focus(mod: string) {
+      const node = list.querySelector<HTMLElement>(`section.mod[data-mod="${CSS.escape(mod)}"]`)
+      // Only the list scrolls: scrollIntoView would move the page under the tabs too.
+      if (node !== null) list.scrollTop += node.getBoundingClientRect().top - list.getBoundingClientRect().top - 12
+    },
     openReview,
   }
 }
