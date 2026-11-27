@@ -23,7 +23,8 @@ import type { Change, View } from './store'
 // on the Mod settings tab, one section per mod of the catalog, prints
 // `smoke ok` and quits (1 after 15 s). --shot <file.png> does the same and
 // saves a picture of the window; --tab mods takes it of the Mod settings tab,
-// and --review with the review panel open.
+// and --review with the review panel open; --focus <mod> scrolls that mod's
+// section (and its preview) to the top first.
 // --home <dir> (or SOUNDS_APP_HOME) points it at another home folder, for
 // checks and tests; otherwise it is %USERPROFILE%.
 
@@ -192,6 +193,9 @@ function start() {
   if (selectKey !== undefined) query.select = selectKey
   if (isCheck) query.check = '1'
   if (isCheck && argv.includes('--review')) query.review = '1'
+  const focusAt = argv.indexOf('--focus')
+  const focusMod = focusAt >= 0 ? argv[focusAt + 1] : undefined
+  if (isCheck && focusMod !== undefined) query.focus = focusMod
   void win.loadFile(join(dist(), 'index.html'), { query })
 
   if (isCheck) {
