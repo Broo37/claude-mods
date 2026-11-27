@@ -86,6 +86,33 @@ export function onlyAt(old: unknown, next: unknown, path: string[], allowed: str
 
 type Plan = { problem?: string; text?: string }
 
+// A number literal as sign, significant digits and exponent, so "1.10",
+// "1.1" and "11e-1" compare equal and "12345678901234567890" does not equal
+// what JSON.parse makes of it (12345678901234567000).
+function decimalKey(literal: string): string {
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(literal)
+  if (m === null) return literal
+  const frac = m[3] ?? ''
+  let digits = `${m[2]}${frac}`.replace(/^0+/, '')
+  let exp = Number(m[4] ?? 0) - frac.length
+  if (digits === '') return '0'
+  while (digits.endsWith('0')) {
+    digits = digits.slice(0, -1)
+    exp += 1
+  }
+  return `${m[1]}${digits}e${exp}`
+}
+
+/** The first number literal of a JSON text that won't be written back exactly, or null. */
+export function inexactNumber(text: string): string | null {
+  for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
+    if (token.startsWith('"')) continue
+    const n = Number(token)
+    if (!Number.isFinite(n) || decimalKey(String(n)) !== decimalKey(token)) return token
+  }
+  return null
+}
+
 // Everything but the write: the four checks on one text of settings.json.
 function planFor(text: string | null, isUnreadable: boolean, entries: Entry[]): Plan {
   if (isUnreadable) return { problem: "can't read settings.json right now (another program holds it); try again" }
@@ -97,6 +124,10 @@ function planFor(text: string | null, isUnreadable: boolean, entries: Entry[]): 
     return { problem: "can't read settings.json (it isn't valid JSON); fix it first" }
   }
   if (!isObject(old)) return { problem: "can't read settings.json (it isn't a JSON object); fix it first" }
+  // Checks 3 and 4 compare parsed values, which can't see a number JSON.parse
+  // rounded; writing it back would change the file outside the option paths.
+  const inexact = inexactNumber(text)
+  if (inexact !== null) return { problem: `settings.json holds a number this app can't keep exactly (${inexact}); nothing written` }
 
   const misfits: string[] = []
   for (const e of entries) {
@@ -125,7 +156,8 @@ function planFor(text: string | null, isUnreadable: boolean, entries: Entry[]): 
   const allowed = entries.map(e => ['pluginConfigs', e.key, 'options', e.option])
   if (!onlyAt(old, next, [], allowed)) return { problem: 'the change would touch more than the staged options; nothing written' }
 
-  const bom = text.startsWith('﻿') ? '﻿' : ''
+  const BOM = String.fromCharCode(0xfeff)
+  const bom = text.startsWith(BOM) ? BOM : ''
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
   const nextText = `${bom}${JSON.stringify(next, null, 2)}\n`.replace(/\n/g, eol)
   let back: unknown
@@ -165,24 +197,31 @@ export const stampOf = (d: Date) => `${d.getFullYear()}${two(d.getMonth() + 1)}$
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-// Only names this code makes: <file>.mods-backup-yyyyMMdd-HHmmss[-n].
-async function backUp(settingsPath: string, text: string, now: Date) {
+// The old text, kept as <file>.mods-backup-yyyyMMdd-HHmmss[-n]; returns its path.
+async function backUp(settingsPath: string, text: string, now: Date): Promise<string> {
   const dir = dirname(settingsPath)
-  const file = basename(settingsPath)
-  const ours = new RegExp(`^${escape(file)}\\.mods-backup-\\d{8}-\\d{6}(-\\d+)?$`)
   const names = new Set(await readdir(dir))
-  const base = `${file}.mods-backup-${stampOf(now)}`
+  const base = `${basename(settingsPath)}.mods-backup-${stampOf(now)}`
   let name = base
   for (let n = 2; names.has(name); n++) name = `${base}-${n}`
   await writeWhole(join(dir, name), text)
-  names.add(name)
+  return join(dir, name)
+}
+
+// Keeps the newest 5; only ever removes names this code makes.
+async function rotate(settingsPath: string) {
+  const dir = dirname(settingsPath)
+  const ours = new RegExp(`^${escape(basename(settingsPath))}\\.mods-backup-\\d{8}-\\d{6}(-\\d+)?$`)
   // Oldest first by time, then by the -n of a same-second name.
   const order = (a: string) => {
     const m = /-(\d{8}-\d{6})(?:-(\d+))?$/.exec(a)!
     return `${m[1]}-${(m[2] ?? '1').padStart(6, '0')}`
   }
-  const backups = [...names].filter(n => ours.test(n)).sort((a, b) => order(a).localeCompare(order(b)))
-  for (const old of backups.slice(0, Math.max(0, backups.length - BACKUPS_KEPT))) await rm(join(dir, old), { force: true })
+  const backups = (await readdir(dir)).filter(n => ours.test(n)).sort((a, b) => order(a).localeCompare(order(b)))
+  for (const old of backups.slice(0, Math.max(0, backups.length - BACKUPS_KEPT))) {
+    // One that can't be removed now (locked, or not a file) is left for a later Apply.
+    await rm(join(dir, old), { force: true }).catch(() => undefined)
+  }
 }
 
 async function applyAccount(account: Account, entries: Entry[], now: Date): Promise<string | null> {
@@ -190,12 +229,17 @@ async function applyAccount(account: Account, entries: Entry[], now: Date): Prom
     const first = await readText(account.settingsPath)
     const plan = planFor(first.text, first.isUnreadable, entries)
     if (plan.problem !== undefined) return plan.problem
+    const backup = await backUp(account.settingsPath, first.text!, now)
     // Read again right before the write; if Claude changed it meanwhile,
     // the change is applied onto that copy instead.
     const fresh = await readText(account.settingsPath)
-    if (fresh.text !== first.text || fresh.isUnreadable) continue
-    await backUp(account.settingsPath, first.text!, now)
+    if (fresh.text !== first.text || fresh.isUnreadable) {
+      await rm(backup, { force: true })
+      continue
+    }
     await writeWhole(account.settingsPath, plan.text!)
+    // Written: rotation trouble does not make this Apply a failure.
+    await rotate(account.settingsPath).catch(() => undefined)
     return null
   }
   return 'settings.json kept changing while applying; try again'

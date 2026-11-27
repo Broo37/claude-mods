@@ -16,4 +16,4 @@ export function same(a: unknown, b: unknown): boolean {
 }
 
 /** JSON.parse that ignores a leading byte order mark. */
-export const parseJson = (text: string): unknown => JSON.parse(text.replace(/^﻿/, ''))
+export const parseJson = (text: string): unknown => JSON.parse(text.replace(/^\uFEFF/, ''))

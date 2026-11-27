@@ -252,3 +252,31 @@ test('check 3 itself: refuses any difference outside the staged paths', async ()
   expect(onlyAt({ model: 'opus' }, { model: 'opus', pluginConfigs: { 'deck@inline': { options: { motion: false }, x: 1 } } }, [], at)).toBe(false)
   expect(onlyAt({ model: 'opus', permissions: { allow: ['a'] } }, { model: 'opus', permissions: { allow: ['a', 'b'] } }, [], at)).toBe(false)
 })
+
+test('a number elsewhere that JSON.parse cannot keep exactly: refused, file unchanged', async () => {
+  const text = '{\n  "big": 12345678901234567890,\n  "tiny": 0.10000000000000000555111,\n  "fine": 1.10,\n  "e": 1E3\n}\n'
+  await writeFile(team, text)
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  const done = await applyAll(accounts, catalog, staging, NOW)
+  expect(done.applied).toEqual([])
+  expect(done.problems[0]!.reason).toContain('12345678901234567890')
+  expect(await readFile(team, 'utf8')).toBe(text)
+})
+
+test('numbers that survive exactly are fine, in any spelling', async () => {
+  const text = '{\n  "fine": 1.10,\n  "e": 1E3,\n  "neg": -0.5e-2,\n  "s": "12345678901234567890",\n  "max": 9007199254740991\n}\n'
+  await writeFile(team, text)
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  expect((await applyAll(accounts, catalog, staging, NOW)).applied).toEqual(['team'])
+})
+
+test('a backup that rotation cannot remove does not fail an Apply that was written', async () => {
+  const dir = join(team, '..')
+  // Older than any real one, and a folder, so removing it fails.
+  await mkdir(join(dir, 'settings.json.mods-backup-20000101-000000', 'inside'), { recursive: true })
+  for (let i = 2; i <= 6; i++) await writeFile(join(dir, `settings.json.mods-backup-2000010${i}-000000`), "old")
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  const done = await applyAll(accounts, catalog, staging, NOW)
+  expect(done).toEqual({ applied: ['team'], problems: [] })
+  expect((await readJson(team)).pluginConfigs['deck@claude-mods'].options.motion).toBe(false)
+})
