@@ -87,6 +87,11 @@ export function previewLoop(isShown: () => boolean) {
       drawAll(performance.now())
       wake()
     },
+    /** Forget the preview drawn into `cells` (a gallery that closed). */
+    remove(cells: HTMLElement) {
+      const at = players.findIndex(p => p.cells === cells)
+      if (at >= 0) players.splice(at, 1)
+    },
     isRunning: () => isRunning,
     count: () => players.length,
   }
@@ -106,8 +111,10 @@ export function previewBlock(
   pick: (option: string, value: string) => void,
   isOff: boolean,
 ): HTMLElement | null {
-  const preview = PREVIEWS.get(mod)
-  if (preview === undefined) return null
+  const found = PREVIEWS.get(mod)
+  if (found === undefined) return null
+  // A const the pop-up's handlers can see as defined.
+  const preview = found
   const style = () => read(preview.options.style)
   const format = () => read(preview.options.format)
   // The cells change many times a second inside an aria-live list: hidden from
@@ -120,39 +127,93 @@ export function previewBlock(
   line.setAttribute('aria-label', 'How the line will look after Apply')
   loop.add(preview, cells, text, style, format)
 
-  // The chosen one is the one the line plays: an unset or unknown style is the mod's fallback.
+  // The gallery of every animation lives in a pop-up, built when it opens and
+  // dropped from the loop when it closes: closed, only the line above plays.
   const now = style()
   const chosen = typeof now === 'string' && preview.styles.includes(now) ? now : preview.styles[0]
-  const tiles = preview.styles.map(name => {
-    const tileCells = el('span', 'cells')
-    tileCells.setAttribute('aria-hidden', 'true')
-    const isChosen = name === chosen
-    const tile = el('button', `look${isChosen ? ' chosen' : ''}`, tileCells, el('span', 'look-name', name))
-    tile.type = 'button'
-    tile.disabled = isOff
-    tile.dataset.look = name
-    tile.setAttribute('aria-pressed', String(isChosen))
-    tile.setAttribute('aria-label', `Animation: ${name}`)
-    // Picked on the press, not the click: the press can blur a field whose edit
-    // stages and redraws the tab before the button comes up, and a click on a
-    // tile the redraw replaced never fires. A click from the keyboard (Enter,
-    // Space; detail 0) picks as before.
-    tile.addEventListener('pointerdown', e => {
-      if (e.button === 0 && !tile.disabled) pick(preview.options.style, name)
+  const gallery = el('div', 'gallery')
+  const close = el('button', '', 'Close')
+  close.type = 'button'
+  const title = el('h1', '', 'Animations')
+  title.id = `looks-title-${mod}`
+  const dialog = el(
+    'div',
+    'review looks',
+    title,
+    el('p', 'review-note', isOff ? 'This mod is not on in this account, so nothing can be chosen here.' : 'Click one to choose it; Apply saves it.'),
+    gallery,
+    el('div', 'review-actions', close),
+  )
+  dialog.setAttribute('role', 'dialog')
+  dialog.setAttribute('aria-modal', 'true')
+  dialog.setAttribute('aria-labelledby', title.id)
+  const panel = el('div', 'overlay', dialog)
+  panel.hidden = true
+  const opener = el('button', 'see-looks', 'See all animations…')
+  opener.type = 'button'
+
+  function closeLooks() {
+    if (panel.hidden) return
+    for (const cells of gallery.querySelectorAll<HTMLElement>('.cells')) loop.remove(cells)
+    gallery.replaceChildren()
+    panel.hidden = true
+    opener.focus()
+  }
+
+  function openLooks() {
+    const tiles = preview.styles.map(name => {
+      const tileCells = el('span', 'cells')
+      tileCells.setAttribute('aria-hidden', 'true')
+      const isChosen = name === chosen
+      const tile = el('button', `look${isChosen ? ' chosen' : ''}`, tileCells, el('span', 'look-name', name))
+      tile.type = 'button'
+      tile.disabled = isOff
+      tile.dataset.look = name
+      tile.setAttribute('aria-pressed', String(isChosen))
+      tile.setAttribute('aria-label', `Animation: ${name}`)
+      // Picked on the press, not the click: the press can blur a field whose edit
+      // stages and redraws the tab before the button comes up, and a click on a
+      // tile the redraw replaced never fires. A click from the keyboard (Enter,
+      // Space; detail 0) picks as before. Either way the pop-up closes; the
+      // redraw after staging shows the line playing the new choice.
+      tile.addEventListener('pointerdown', e => {
+        if (e.button !== 0 || tile.disabled) return
+        pick(preview.options.style, name)
+        closeLooks()
+      })
+      tile.addEventListener('click', e => {
+        if (e.detail !== 0) return
+        pick(preview.options.style, name)
+        closeLooks()
+      })
+      return tile
     })
-    tile.addEventListener('click', e => {
-      if (e.detail === 0) pick(preview.options.style, name)
-    })
-    loop.add(preview, tileCells, null, () => name, () => '')
-    return tile
+    gallery.replaceChildren(...tiles)
+    panel.hidden = false
+    tiles.forEach(tile => loop.add(preview, tile.querySelector<HTMLElement>('.cells')!, null, () => tile.dataset.look, () => ''))
+    ;(tiles.find(t => t.dataset.look === chosen) ?? close).focus()
+  }
+
+  opener.addEventListener('click', openLooks)
+  close.addEventListener('click', closeLooks)
+  panel.addEventListener('pointerdown', e => {
+    if (e.target === panel) closeLooks()
   })
+  panel.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      e.stopPropagation()
+      closeLooks()
+    }
+  })
+
+  const head = el('div', 'preview-head', el('span', 'option-title', 'Preview'), opener)
   const node = el(
     'div',
     'preview',
-    el('span', 'option-title', 'Preview'),
-    el('span', 'option-desc', 'The line as it will read while Claude works, after Apply. Click an animation to choose it.'),
+    head,
+    el('span', 'option-desc', 'The line as it will read while Claude works, after Apply.'),
     line,
-    el('div', 'gallery', ...tiles),
+    panel,
   )
   node.dataset.preview = mod
   return node
