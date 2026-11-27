@@ -87,14 +87,17 @@ export const readView = async (p: HooksPaths, read?: ReadFile): Promise<View> =>
 
 // Windows refuses a rename onto a file someone else is reading or replacing
 // at that instant (EPERM, EBUSY, EACCES); it clears within a few ms.
+export const RENAME_TRIES = 10
+export const isRetryableRename = (error: unknown) => ['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')
+export const renamePause = (tries: number) => new Promise(r => setTimeout(r, 10 * (tries + 1)))
+
 async function renameRetrying(from: string, to: string) {
   for (let tries = 0; ; tries++) {
     try {
       return await rename(from, to)
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (tries >= 10 || !['EPERM', 'EBUSY', 'EACCES'].includes(code ?? '')) throw error
-      await new Promise(r => setTimeout(r, 10 * (tries + 1)))
+      if (tries >= RENAME_TRIES || !isRetryableRename(error)) throw error
+      await renamePause(tries)
     }
   }
 }
@@ -102,10 +105,14 @@ async function renameRetrying(from: string, to: string) {
 // Every write has its own temp name, so two saves at once never share one.
 let writes = 0
 
-export async function writeWhole(path: string, text: string) {
-  await mkdir(dirname(path), { recursive: true })
+export const tempPathFor = (path: string) => {
   writes += 1
-  const temp = `${path}.tmp-${process.pid}-${writes}-${randomBytes(4).toString('hex')}`
+  return `${path}.tmp-${process.pid}-${writes}-${randomBytes(4).toString('hex')}`
+}
+
+export async function writeWhole(path: string, text: string | Uint8Array) {
+  await mkdir(dirname(path), { recursive: true })
+  const temp = tempPathFor(path)
   try {
     await writeFile(temp, text, 'utf8')
     await renameRetrying(temp, path)

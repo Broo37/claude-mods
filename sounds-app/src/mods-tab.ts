@@ -1,0 +1,272 @@
+import type { AccountId, ApplyResult, ModsApi, ModsView, ReviewResult, Snapshot } from './api'
+import type { ModSpec, OptionSpec } from './mods/catalog'
+import { loadMods } from './startup'
+
+// The Mod settings tab: an account switch, one section per mod of this repo
+// with options, and a bar of staged changes. Every edit only stages (main
+// writes staging.json); Review & Apply shows every change and the checks'
+// verdict, and only the Apply button there writes a settings.json.
+
+const APPLIED = 'Applied. New sessions use it; a session already open may need /reload-plugins or a restart.'
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { class?: string } = {}, ...kids: (Node | string)[]) {
+  const node = document.createElement(tag)
+  const { class: cls, ...rest } = props
+  if (cls) node.className = cls
+  Object.assign(node, rest)
+  node.append(...kids)
+  return node
+}
+
+/** A value as the user reads it. */
+export const shown = (v: unknown): string => {
+  if (v === undefined || v === null) return '(unset)'
+  if (typeof v === 'boolean') return v ? 'on' : 'off'
+  if (v === '') return '(empty)'
+  return typeof v === 'string' ? v : JSON.stringify(v)
+}
+
+const countText = (n: number) => (n === 0 ? 'No changes waiting' : `${n} change${n === 1 ? '' : 's'} waiting`)
+
+export function modsTab(api: ModsApi, onCount: (n: number) => void) {
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+  const list = $('mod-list')
+  const path = $('account-path')
+  const problem = $('account-problem')
+  const applied = $('applied')
+  const loadError = $('mods-error')
+  const count = $('staged-count')
+  const reviewButton = $<HTMLButtonElement>('review')
+  const discardButton = $<HTMLButtonElement>('discard')
+  const panel = $('review-panel')
+  const body = $('review-body')
+  const applyButton = $<HTMLButtonElement>('review-apply')
+  const accountButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-account]')]
+
+  let view: ModsView | null = null
+  let isLoaded = false
+  let account: AccountId = 'personal'
+  let busy = false
+  // What the open review would write; Apply sends exactly this back.
+  let reviewed: Snapshot | null = null
+
+  // Staged options no longer offered count too, so Review can show and refuse them.
+  const countFor = (v: ModsView, id: AccountId) =>
+    Object.values(v.staged[id]).reduce((m, o) => m + Object.keys(o).length, 0) + v.stale.filter(s => s.account === id).length
+  const stagedCount = (v: ModsView) => countFor(v, 'personal') + countFor(v, 'team')
+
+  function take(v: ModsView) {
+    view = v
+    draw()
+  }
+
+  async function stage(mod: string, option: string, value: unknown) {
+    if (busy) return
+    busy = true
+    try {
+      take(await api.stage(account, mod, option, value))
+    } finally {
+      busy = false
+    }
+  }
+
+  function control(mod: ModSpec, option: string, spec: OptionSpec, value: unknown, isOff: boolean): HTMLElement {
+    const label = `${mod.name}: ${spec.title || option}`
+    if (spec.type === 'boolean') {
+      const input = el('input', { type: 'checkbox', checked: value === true, disabled: isOff })
+      input.setAttribute('aria-label', label)
+      input.addEventListener('change', () => void stage(mod.name, option, input.checked))
+      return el('label', { class: 'switch' }, input, el('span', { class: 'track' }, el('span', { class: 'knob' })))
+    }
+    if (spec.type === 'string' && spec.options !== undefined) {
+      const select = el('select', { disabled: isOff })
+      for (const o of spec.options) select.append(el('option', { value: o, textContent: o, selected: o === value }))
+      // A value the file holds that is no longer a choice still shows.
+      if (typeof value === 'string' && !spec.options.includes(value)) select.prepend(el('option', { value, textContent: `${value} (not a choice)`, selected: true, disabled: true }))
+      select.setAttribute('aria-label', label)
+      select.addEventListener('change', () => void stage(mod.name, option, select.value))
+      return select
+    }
+    if (spec.type === 'number') {
+      const input = el('input', { type: 'number', value: typeof value === 'number' ? String(value) : '', disabled: isOff, class: 'number' })
+      if (spec.min !== undefined) input.min = String(spec.min)
+      if (spec.max !== undefined) input.max = String(spec.max)
+      input.setAttribute('aria-label', label)
+      input.addEventListener('change', () => {
+        const n = input.valueAsNumber
+        const fits = Number.isFinite(n) && (spec.min === undefined || n >= spec.min) && (spec.max === undefined || n <= spec.max)
+        input.classList.toggle('invalid', !fits)
+        input.title = fits ? '' : `A number${spec.min !== undefined ? ` from ${spec.min}` : ''}${spec.max !== undefined ? ` up to ${spec.max}` : ''}`
+        if (fits) void stage(mod.name, option, n)
+      })
+      return input
+    }
+    const input = el('input', { type: 'text', value: typeof value === 'string' ? value : '', disabled: isOff, class: 'text', spellcheck: false })
+    input.setAttribute('aria-label', label)
+    input.addEventListener('change', () => void stage(mod.name, option, input.value))
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') input.blur()
+    })
+    return input
+  }
+
+  function section(v: ModsView, mod: ModSpec, accountProblem: string | null) {
+    const isLoaded = v.loaded[account][mod.name] === true
+    const isOff = !isLoaded || accountProblem !== null
+    const key = v.keys[account][mod.name]!
+    const staged = v.staged[account][key] ?? {}
+    const rows = Object.entries(mod.options).map(([option, spec]) => {
+      const current = v.current[account][mod.name]?.[option]
+      const isStaged = Object.hasOwn(staged, option)
+      const value = isStaged ? staged[option] : current
+      return el(
+        'div',
+        { class: `option${isStaged ? ' changed' : ''}` },
+        el(
+          'div',
+          { class: 'option-text' },
+          el('span', { class: 'option-title' }, spec.title || option, isStaged ? el('span', { class: 'changed-tag' }, `changed · was ${shown(current)}`) : ''),
+          spec.description ? el('span', { class: 'option-desc' }, spec.description) : '',
+          el('span', { class: 'option-default' }, `Default: ${shown(spec.default)}`),
+        ),
+        el('div', { class: 'option-control' }, control(mod, option, spec, value, isOff)),
+      )
+    })
+    const node = el(
+      'section',
+      { class: `mod${isLoaded ? '' : ' not-loaded'}` },
+      el('h2', { class: 'mod-name' }, mod.name, isLoaded ? '' : el('span', { class: 'off-tag' }, 'not on in this account')),
+      ...rows,
+    )
+    node.dataset.mod = mod.name
+    return node
+  }
+
+  function draw() {
+    if (view === null) return
+    const v = view
+    const here = v.accounts.find(a => a.id === account)!
+    for (const b of accountButtons) {
+      const isHere = b.dataset.account === account
+      b.classList.toggle('selected', isHere)
+      b.setAttribute('aria-checked', String(isHere))
+      const n = countFor(v, b.dataset.account as AccountId)
+      b.textContent = `${v.accounts.find(a => a.id === b.dataset.account)?.label ?? b.dataset.account}${n > 0 ? ` (${n})` : ''}`
+    }
+    path.textContent = here.settingsPath
+    path.title = here.settingsPath
+    problem.hidden = here.problem === null
+    problem.querySelector('span')!.textContent = here.problem ?? ''
+    const top = list.scrollTop
+    list.replaceChildren(
+      ...(v.catalog.length === 0 ? [el('p', { class: 'empty' }, 'No mod of this repo has options.')] : v.catalog.map(m => section(v, m, here.problem))),
+    )
+    list.scrollTop = top
+    const n = stagedCount(v)
+    count.textContent = countText(n)
+    reviewButton.disabled = n === 0
+    discardButton.disabled = n === 0
+    onCount(n)
+  }
+
+  function showReview(r: ReviewResult) {
+    const labelOf = (id: AccountId) => view?.accounts.find(a => a.id === id)?.label ?? id
+    const table = el(
+      'table',
+      { class: 'changes' },
+      el('thead', {}, el('tr', {}, ...['Account', 'Mod', 'Option', 'Now', 'New'].map(h => el('th', {}, h)))),
+      el(
+        'tbody',
+        {},
+        ...r.rows.map(row => {
+          const spec = view?.catalog.find(m => m.name === row.mod)?.options[row.option]
+          const isRefused = r.problems.some(p => p.account === row.account)
+          return el(
+            'tr',
+            { class: isRefused ? 'refused' : '' },
+            el('td', {}, labelOf(row.account)),
+            el('td', {}, row.mod),
+            el('td', {}, spec?.title || row.option),
+            el('td', { class: 'from' }, row.isGone ? 'no longer an option' : shown(row.from)),
+            el('td', { class: 'to' }, row.isGone ? '' : `→ ${shown(row.to)}`),
+          )
+        }),
+      ),
+    )
+    const problems = r.problems.map(p => el('p', { class: 'problem' }, el('b', {}, `${labelOf(p.account)}: nothing will be written. `), p.reason))
+    const okAccounts = new Set(r.rows.map(row => row.account).filter(a => !r.problems.some(p => p.account === a)))
+    const checks = okAccounts.size > 0 ? el('p', { class: 'checks-ok' }, `Checks passed for ${[...okAccounts].map(labelOf).join(' and ')}.`) : ''
+    body.replaceChildren(table, ...problems, checks)
+    reviewed = r.snapshot
+    applyButton.disabled = okAccounts.size === 0
+    panel.hidden = false
+    applyButton.focus()
+  }
+
+  function showApplied(result: ApplyResult) {
+    const labelOf = (id: AccountId) => view?.accounts.find(a => a.id === id)?.label ?? id
+    const lines: string[] = []
+    if (result.applied.length > 0) lines.push(`${APPLIED} (${result.applied.map(labelOf).join(', ')})`)
+    for (const p of result.problems) lines.push(`${labelOf(p.account)}: not applied — ${p.reason}`)
+    applied.querySelector('span')!.textContent = lines.join(' ')
+    applied.classList.toggle('danger', result.applied.length === 0)
+    applied.classList.toggle('ok', result.applied.length > 0)
+    applied.hidden = false
+  }
+
+  for (const b of accountButtons) {
+    b.addEventListener('click', () => {
+      account = b.dataset.account as AccountId
+      draw()
+    })
+  }
+  const openReview = async () => {
+    applied.hidden = true
+    showReview(await api.review())
+  }
+  reviewButton.addEventListener('click', () => void openReview())
+  discardButton.addEventListener('click', async () => {
+    applied.hidden = true
+    take(await api.discard())
+  })
+  const closeReview = () => {
+    panel.hidden = true
+    reviewed = null
+  }
+  $('review-cancel').addEventListener('click', closeReview)
+  panel.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeReview()
+  })
+  applyButton.addEventListener('click', async () => {
+    if (reviewed === null) return
+    applyButton.disabled = true
+    const snapshot = reviewed
+    reviewed = null
+    const { result, view: v } = await api.apply(snapshot)
+    panel.hidden = true
+    take(v)
+    showApplied(result)
+  })
+  $('applied-close').addEventListener('click', () => {
+    applied.hidden = true
+  })
+
+  return {
+    /** Never throws: a failure shows in this tab only. */
+    async refresh(): Promise<boolean> {
+      isLoaded = await loadMods(() => api.view(), take, message => {
+        loadError.hidden = message === null
+        loadError.querySelector('span')!.textContent = message ?? ''
+        // Nothing to review or discard from a tab that didn't load; draw() sets them again.
+        if (message !== null) {
+          reviewButton.disabled = true
+          discardButton.disabled = true
+        }
+      })
+      return isLoaded
+    },
+    isLoaded: () => isLoaded,
+    sections: () => list.querySelectorAll('section.mod').length,
+    openReview,
+  }
+}

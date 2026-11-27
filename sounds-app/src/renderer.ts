@@ -1,14 +1,18 @@
 import { EVENTS } from '../../sounds/hooks/events'
 import type { SoundEvent } from '../../sounds/hooks/events'
 import { isMutedNow } from '../../sounds/hooks/settings-file'
-import type { Change, SoundsApi, View } from './api'
+import type { Change, ModsApi, SoundsApi, View } from './api'
 import { EXPLAIN } from './explain'
+import { modsTab } from './mods-tab'
+import { startTabs } from './startup'
 
-// The window: moments on the left, the chosen one on the right, the master
-// switch and mute on top. Every change goes to main, which re-reads the file,
+// The window, two tabs. Sounds: moments on the left, the chosen one on the
+// right, the master switch and mute on top. Mod settings: see mods-tab.ts.
+// In the Sounds tab: Every change goes to main, which re-reads the file,
 // applies it and hands back the new view. Nothing plays except on a Play click.
 
 const api = (window as unknown as { sounds: SoundsApi }).sounds
+const modsApi = (window as unknown as { mods: ModsApi }).mods
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const master = $<HTMLInputElement>('master')
@@ -296,11 +300,55 @@ unmute.addEventListener('click', () => void send({ kind: 'unmute' }))
 $('reset').addEventListener('click', async () => take(await api.reset()))
 removeMute.addEventListener('click', async () => take(await api.removeMuteFile()))
 
+// Tabs. The Mod settings tab re-reads both settings files each time it is
+// shown and when the window gets focus, so an outside edit shows.
+type Tab = 'sounds' | 'mods'
+const params = new URLSearchParams(location.search)
+const startTab: Tab = params.get('tab') === 'mods' ? 'mods' : 'sounds'
+const isCheck = params.get('check') === '1'
+const tabCount = $('tab-count')
+const mods = modsTab(modsApi, n => {
+  tabCount.hidden = n === 0
+  tabCount.textContent = String(n)
+})
+let tab: Tab = startTab
+
+function showTab(t: Tab) {
+  tab = t
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
+    const isHere = b.dataset.tab === t
+    b.classList.toggle('selected', isHere)
+    b.setAttribute('aria-selected', String(isHere))
+  }
+  $('sounds-pane').hidden = t !== 'sounds'
+  $('mods-pane').hidden = t !== 'mods'
+}
+
+for (const b of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
+  b.addEventListener('click', () => {
+    showTab(b.dataset.tab as Tab)
+    if (b.dataset.tab === 'mods') void mods.refresh()
+  })
+}
+// A Mod settings tab that failed to load tries again on focus, whichever tab shows.
+window.addEventListener('focus', () => {
+  if (tab === 'mods' || !mods.isLoaded()) void mods.refresh()
+})
+showTab(startTab)
+
 api.onOutsideChange(take)
 // "Muted until" runs out on its own: the top bar follows the clock.
 setInterval(drawTop, 15_000)
 
-void api.view().then(v => {
-  take(v)
-  api.ready(moments.querySelectorAll('.row').length)
+// Sounds draws from its own request; a Mod settings tab that can't load
+// shows its error there and never keeps the Sounds tab from drawing.
+void startTabs({ sounds: () => api.view(), takeSounds: take, mods: () => mods.refresh() }).then(async () => {
+  const rows = moments.querySelectorAll('.row').length
+  // A check run opens the Mod settings tab too and counts its sections.
+  if (isCheck) showTab('mods')
+  const sections = mods.sections()
+  showTab(startTab)
+  // --review (checks only): the picture shows the review panel.
+  if (isCheck && startTab === 'mods' && params.get('review') === '1') await mods.openReview()
+  api.ready(rows, sections)
 })
