@@ -156,7 +156,8 @@ function popup(mod: string, opener: HTMLButtonElement, title: string, note: stri
 
   function show() {
     panel.hidden = false
-    ;(fill(body) ?? close).focus()
+    // Without scrolling: a tall picture opens at its top, not at the button below it.
+    ;(fill(body) ?? close).focus({ preventScroll: true })
   }
 
   opener.addEventListener('click', show)
