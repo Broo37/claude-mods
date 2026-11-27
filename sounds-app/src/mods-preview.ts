@@ -17,6 +17,7 @@ type Player = {
   key: (elapsed: number, now: number) => string
   draw: (elapsed: number, now: number) => void
   drawn: string
+  hasFailed: boolean
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, ...kids: (Node | string)[]) {
@@ -63,11 +64,18 @@ export function previewLoop(isShown: () => boolean) {
   function drawAll(now: number) {
     const elapsed = now - start
     const clock = Date.now()
-    for (const p of players) {
-      const key = p.key(elapsed, clock)
-      if (key === p.drawn) continue
-      p.drawn = key
-      p.draw(elapsed, clock)
+    // A picture that throws is skipped (said once), never the others or the
+    // loop: it is tried again when its key moves.
+    for (const p of [...players]) {
+      try {
+        const key = p.key(elapsed, clock)
+        if (key === p.drawn) continue
+        p.drawn = key
+        p.draw(elapsed, clock)
+      } catch (error) {
+        if (!p.hasFailed) console.error('A mod preview failed to draw:', error)
+        p.hasFailed = true
+      }
     }
   }
 
@@ -76,8 +84,11 @@ export function previewLoop(isShown: () => boolean) {
       isRunning = false
       return
     }
-    drawAll(now)
-    requestAnimationFrame(tick)
+    try {
+      drawAll(now)
+    } finally {
+      requestAnimationFrame(tick)
+    }
   }
 
   function wake() {
@@ -96,7 +107,7 @@ export function previewLoop(isShown: () => boolean) {
     },
     /** Plays a picture drawn into `target`: `key` says when it moved, `draw` draws it. */
     play(target: HTMLElement, key: Player['key'], draw: Player['draw']) {
-      players.push({ target, key, draw, drawn: '' })
+      players.push({ target, key, draw, drawn: '', hasFailed: false })
       // Drawn at once, so a preview never shows empty, even while paused.
       drawAll(performance.now())
       wake()

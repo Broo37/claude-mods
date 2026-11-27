@@ -60,7 +60,7 @@ test('a value that is not text falls back to ultrathink, as wordsIn does', () =>
 test('every cell is one character in a CSS color; painted words are bold', () => {
   for (const words of ['ultrathink', 'a, b ,c', '', undefined]) {
     for (const [char, color, look] of line(words)) {
-      expect([...char].length).toBe(1)
+      expect([...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(char)].length).toBe(1)
       expect(isCssColor(color)).toBe(true)
       if (look?.background !== undefined) expect(isCssColor(look.background)).toBe(true)
     }
@@ -74,4 +74,20 @@ test('inline only, still, keyed by mod name and reading the words option', () =>
   expect(rainbowPreview.bigger).toBeUndefined()
   expect(rainbowPreview.options).toEqual(['words'])
   expect(rainbowPreview.frameMs({})).toBeNull()
+})
+
+test('an emoji or a combining accent among the words gives cells, a grapheme each, and ultrathink stays painted', () => {
+  // The mod counts its paints in UTF-16 code units: 🧪 is two of them, é (e + U+0301) one cell of two code points.
+  for (const words of ['🧪,ultrathink', 'café, ultrathink', 'ultrathink,🧪 lab']) {
+    const cells = line(words)
+    const segments = [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(textOf(cells))].map(s => s.segment)
+    expect(cells.map(([char]) => char)).toEqual(segments)
+    for (const [, color] of cells) expect(isCssColor(color)).toBe(true)
+    expect(colorsOf(words, 'ultrathink')).toEqual(rainbow('ultrathink'))
+  }
+  const cells = line('🧪,ultrathink')
+  const flask = cells.find(([char]) => char === '🧪')
+  expect(flask?.[1]).toBe(DARK.rainbow[0])
+  const accent = line('café').find(([char]) => char === 'é')
+  expect(accent?.[1]).toBe(DARK.rainbow[3])
 })
