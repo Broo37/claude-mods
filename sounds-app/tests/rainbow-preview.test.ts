@@ -91,3 +91,13 @@ test('an emoji or a combining accent among the words gives cells, a grapheme eac
   const accent = line('café').find(([char]) => char === 'é')
   expect(accent?.[1]).toBe(DARK.rainbow[3])
 })
+
+test('a word found only inside the link or a secret is added standalone, painted', () => {
+  // "example" stands in https://example.com, which the mod paints as a link alone.
+  const cells = line('ultrathink,example')
+  expect(textOf(cells).endsWith(' example')).toBe(true)
+  expect(cells.slice(-'example'.length).map(([, color]) => color)).toEqual(rainbow('example'))
+  // "https" too; a word painted where it stands is not added again.
+  expect(textOf(line('ultrathink,https')).endsWith(' https')).toBe(true)
+  expect(textOf(line('ultrathink,ticket'))).toBe(`> ${SAMPLE}`)
+})

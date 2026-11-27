@@ -4,21 +4,22 @@ import { cellsOf, PROMPT, TEXT } from './cells'
 
 // rainbow-prompt's preview: a sample prompt painted by the mod's own
 // decorationsOf with the Rainbow words option, in its dark-theme paints. A word
-// of the option the sample lacks is added at its end, so a newly typed word
-// shows painted at once.
+// of the option the sample doesn't show painted (it lacks it, or holds it only
+// inside its link) is added at its end, so a newly typed word shows painted at once.
 
 const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' })
 
 /** The sample prompt: a rainbow word, a ticket id, a path and a link. */
 export const SAMPLE = 'ultrathink about the ticket ABC-123 in src/app.ts, see https://example.com'
 
-// A word stands in the text by itself, in any case: the mod's own rule (paint.ts patternOf).
-const standsIn = (text: string, word: string) =>
-  new RegExp(`(?<!\\w)${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\w)`, 'i').test(text)
+// A word shows painted in the text: it stands there by itself (the mod's own
+// rule) outside a link and a secret, which the mod paints as themselves alone.
+// So asked of the mod itself: the word adds paints to the text's own.
+const isPaintedIn = (text: string, word: string) => decorationsOf(text, [word], DARK).length > decorationsOf(text, [], DARK).length
 
-/** The sample with every word of the option it lacks added. */
+/** The sample with every word of the option it doesn't show painted added. */
 export const sampleFor = (words: readonly string[]) =>
-  words.reduce((text, word) => (standsIn(text, word) ? text : `${text} ${word}`), SAMPLE)
+  words.reduce((text, word) => (isPaintedIn(text, word) ? text : `${text} ${word}`), SAMPLE)
 
 function line(values: Values): Rows {
   const words = wordsIn(values.words)
