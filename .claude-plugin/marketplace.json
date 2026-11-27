@@ -67,6 +67,11 @@
       "name": "rainbow-prompt",
       "source": "./rainbow-prompt",
       "description": "Colors the prompt box as you type: ticket ids, paths, links, rainbow words, and a red warning on anything that looks like a secret"
+    },
+    {
+      "name": "sounds",
+      "source": "./sounds",
+      "description": "Every notification sound from one shared file: /sound mutes for a while, switches 31 hook moments on or off and picks their clips, on both accounts"
     }
   ]
 }
