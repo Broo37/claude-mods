@@ -1,12 +1,12 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol } from 'electron'
-import { stat, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { EVENTS } from '../../sounds/hooks/events'
 import { CH } from './api'
-import { CLIP_SCHEME, clipNameOf, resolveClip } from './clip-url'
+import { checkedClip, CLIP_SCHEME, clipNameOf } from './clip-url'
 import { applyChange, pathsFor, readView, removeMuteFile, resetBad } from './store'
 import type { Change, View } from './store'
 
@@ -56,18 +56,13 @@ app.on('window-all-closed', () => app.quit())
 const notFound = () => new Response('not found', { status: 404 })
 
 // Only an .mp3 directly in the clips folder, which is read from the file at
-// each request so a folder change counts at once.
+// each request so a folder change counts at once; never a link (checkedClip).
 async function serveClip(request: Request): Promise<Response> {
   const name = clipNameOf(request.url)
   if (name === null) return notFound()
   const { sounds } = await readView(paths)
-  const path = resolveClip(sounds.folder, name)
+  const path = await checkedClip(sounds.folder, name)
   if (path === null) return notFound()
-  const isFile = await stat(path).then(
-    s => s.isFile(),
-    () => false,
-  )
-  if (!isFile) return notFound()
   return net.fetch(pathToFileURL(path).toString(), { headers: request.headers })
 }
 
