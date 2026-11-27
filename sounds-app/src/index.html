@@ -7,10 +7,16 @@
       content="default-src 'none'; script-src 'self'; style-src 'self'; media-src clip:; img-src 'self' data:"
     />
     <meta name="color-scheme" content="light dark" />
-    <title>Sounds</title>
+    <title>Claude Mods</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
+    <nav class="tabs" role="tablist" aria-label="Claude Mods">
+      <button id="tab-sounds" class="tab" role="tab" aria-controls="sounds-pane" data-tab="sounds">Sounds</button>
+      <button id="tab-mods" class="tab" role="tab" aria-controls="mods-pane" data-tab="mods">Mod settings<span id="tab-count" class="tab-count" hidden></span></button>
+    </nav>
+
+    <div id="sounds-pane" class="pane" role="tabpanel" aria-labelledby="tab-sounds">
     <header class="top">
       <label class="switch big" title="Every sound on or off (enabled in sounds.json)">
         <input type="checkbox" id="master" />
@@ -44,6 +50,36 @@
       <nav id="moments" class="moments" aria-label="Moments"></nav>
       <section id="detail" class="detail" aria-live="polite"></section>
     </main>
+    </div>
+
+    <div id="mods-pane" class="pane" role="tabpanel" aria-labelledby="tab-mods" hidden>
+      <header class="top mods-top">
+        <div class="accounts" role="radiogroup" aria-label="Account">
+          <button data-account="personal" role="radio">Personal</button>
+          <button data-account="team" role="radio">Team</button>
+        </div>
+        <span id="account-path" class="account-path"></span>
+      </header>
+      <div id="account-problem" class="banner danger" hidden><span></span></div>
+      <div id="applied" class="banner ok" role="status" hidden><span></span><button id="applied-close">OK</button></div>
+      <section id="mod-list" class="mod-list" aria-live="polite"></section>
+      <footer id="staged-bar" class="staged-bar">
+        <span id="staged-count"></span>
+        <button id="review" class="primary">Review &amp; Apply</button>
+        <button id="discard">Discard</button>
+      </footer>
+      <div id="review-panel" class="overlay" hidden>
+        <div class="review" role="dialog" aria-modal="true" aria-labelledby="review-title">
+          <h1 id="review-title">Review changes</h1>
+          <p class="review-note">Nothing has been written yet. Apply writes each account's settings.json, after a backup, only if every check passes for it.</p>
+          <div id="review-body"></div>
+          <div class="review-actions">
+            <button id="review-cancel">Back</button>
+            <button id="review-apply" class="primary">Apply</button>
+          </div>
+        </div>
+      </div>
+    </div>
     <script src="renderer.js"></script>
   </body>
 </html>

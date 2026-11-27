@@ -1,0 +1,108 @@
+import { join } from 'node:path'
+
+import { readText } from '../store'
+import { accountsFor, ACCOUNT_IDS } from './accounts'
+import type { Account, AccountId } from './accounts'
+import { applyAll, currentValue, misfit, review } from './apply'
+import type { ChangeRow, Problem } from './apply'
+import { readCatalog } from './catalog'
+import type { ModSpec } from './catalog'
+import { parseJson } from './json'
+import { discard, readStaging, stage } from './staging'
+import type { Staged } from './staging'
+
+// What main hands the Mod settings tab over IPC. Reads the catalog from the
+// repo and both settings files fresh on every call; writes only staging,
+// except apply(), which goes through the checks in apply.ts.
+
+type PerMod<T> = Record<AccountId, Record<string, T>>
+
+export type ModsView = {
+  accounts: { id: AccountId; label: string; settingsPath: string; problem: string | null }[]
+  catalog: ModSpec[]
+  /** The value Claude uses now, per account, mod and option (the file's, else the default). */
+  current: PerMod<Record<string, unknown>>
+  loaded: PerMod<boolean>
+  keys: PerMod<string>
+  staged: Staged
+}
+
+export type ApplyResult = { applied: AccountId[]; problems: Problem[] }
+export type ReviewResult = { rows: ChangeRow[]; problems: Problem[] }
+
+export type ModsService = {
+  stagingPath: string
+  view(): Promise<ModsView>
+  stage(account: AccountId, mod: string, option: string, value: unknown): Promise<ModsView>
+  discard(account?: AccountId): Promise<ModsView>
+  review(): Promise<ReviewResult>
+  apply(now?: Date): Promise<{ result: ApplyResult; view: ModsView }>
+}
+
+type Read = { settings: unknown; problem: string | null }
+
+async function settingsOf(account: Account): Promise<Read> {
+  const { text, isUnreadable } = await readText(account.settingsPath)
+  if (isUnreadable) return { settings: undefined, problem: `can't read ${account.settingsPath} right now` }
+  if (text === null) return { settings: undefined, problem: `${account.settingsPath} is not there` }
+  try {
+    return { settings: parseJson(text), problem: null }
+  } catch {
+    return { settings: undefined, problem: `can't read ${account.settingsPath}: it isn't valid JSON; fix it first` }
+  }
+}
+
+const perMod = <T>(): PerMod<T> => ({ personal: {}, team: {} })
+
+export function modsService(home: string, repoRoot: string): ModsService {
+  const accounts = accountsFor(home)
+  const stagingPath = join(home, '.claude', 'mods-app', 'staging.json')
+
+  async function view(): Promise<ModsView> {
+    const catalog = await readCatalog(repoRoot)
+    const current = perMod<Record<string, unknown>>()
+    const loaded = perMod<boolean>()
+    const keys = perMod<string>()
+    const shown: ModsView['accounts'] = []
+    for (const account of accounts) {
+      const { settings, problem } = await settingsOf(account)
+      shown.push({ id: account.id, label: account.label, settingsPath: account.settingsPath, problem })
+      for (const mod of catalog) {
+        const key = account.keyOf(mod.name)
+        keys[account.id][mod.name] = key
+        loaded[account.id][mod.name] = problem === null && account.isLoaded(settings, mod)
+        current[account.id][mod.name] = Object.fromEntries(Object.entries(mod.options).map(([o, spec]) => [o, currentValue(settings, key, o, spec)]))
+      }
+    }
+    return { accounts: shown, catalog, current, loaded, keys, staged: await readStaging(stagingPath) }
+  }
+
+  return {
+    stagingPath,
+    view,
+    async stage(accountId, modName, option, value) {
+      const account = accounts.find(a => a.id === accountId)
+      const mod = (await readCatalog(repoRoot)).find(m => m.name === modName)
+      const spec = mod?.options[option]
+      if (account === undefined || mod === undefined || spec === undefined || misfit(spec, value) !== null) return view()
+      const { settings, problem } = await settingsOf(account)
+      // Only a mod that is on in that account, in a file that reads, is staged.
+      if (problem !== null || !account.isLoaded(settings, mod)) return view()
+      const key = account.keyOf(mod.name)
+      await stage(stagingPath, account.id, key, option, value, currentValue(settings, key, option, spec))
+      return view()
+    },
+    async discard(account) {
+      if (account !== undefined && !ACCOUNT_IDS.includes(account)) return view()
+      await discard(stagingPath, account)
+      return view()
+    },
+    async review() {
+      return review(accounts, await readCatalog(repoRoot), await readStaging(stagingPath))
+    },
+    async apply(now = new Date()) {
+      const result = await applyAll(accounts, await readCatalog(repoRoot), stagingPath, now)
+      return { result, view: await view() }
+    },
+  }
+}
