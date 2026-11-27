@@ -91,13 +91,24 @@ async function poll() {
 function finishCheck(rows: number) {
   const isWhole = rows === EVENTS.length
   if (shotPath !== undefined && win !== null) {
-    // A moment for the fonts and the layout to settle before the picture.
-    setTimeout(async () => {
-      const image = await win!.webContents.capturePage()
-      await writeFile(shotPath, image.toPNG())
-      console.log(`${isWhole ? 'smoke ok' : 'smoke failed'}: ${rows} rows, picture at ${shotPath}`)
-      app.exit(isWhole ? 0 : 1)
-    }, 800)
+    // A moment for the fonts and the layout to settle before the picture; a
+    // window that hasn't painted yet gets a few more tries.
+    const shoot = async (triesLeft: number) => {
+      try {
+        if (win === null) throw new Error('the window closed')
+        win.show()
+        const image = await win.webContents.capturePage()
+        if (image.isEmpty()) throw new Error('empty picture')
+        await writeFile(shotPath, image.toPNG())
+        console.log(`${isWhole ? 'smoke ok' : 'smoke failed'}: ${rows} rows, picture at ${shotPath}`)
+        app.exit(isWhole ? 0 : 1)
+      } catch (error) {
+        if (triesLeft > 0) return void setTimeout(() => void shoot(triesLeft - 1), 1000)
+        console.log(`smoke failed: no picture (${error instanceof Error ? error.message : String(error)})`)
+        app.exit(1)
+      }
+    }
+    setTimeout(() => void shoot(5), 1000)
     return
   }
   console.log(isWhole ? 'smoke ok' : `smoke failed: ${rows} of ${EVENTS.length} rows`)
