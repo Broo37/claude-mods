@@ -6,6 +6,8 @@
 // Flightdeck's rails do).
 import type { ClientModule } from 'claude-code'
 
+import { headOf, STEP_MS, trackCells } from './train'
+
 type Props = {
   label: string
   right: string
@@ -26,29 +28,6 @@ type Props = {
 type Ref = { phase: number; active: boolean }
 
 type State = { ref: Ref }
-
-type Cell = { ch: string; part: 'line' | 'label' | 'right' }
-
-const STEP_MS = 70
-
-const cellsOf = ({ label, right, width }: Props, columns: number): Cell[] => {
-  const tail = right === '' ? '' : ` ${right} `
-  const room = Math.max(1, columns - 3 - 1 - (tail === '' ? 0 : tail.length + 2) - 2)
-  const named = label.length > room ? `${label.slice(0, Math.max(0, room - 1))}…` : label
-  const rule = Math.max(2, columns - 3 - named.length - 1 - (tail === '' ? 0 : tail.length + 2))
-  const line = (text: string): Cell[] => [...text].map((ch): Cell => ({ ch, part: 'line' }))
-  const gap: Cell = { ch: ' ', part: 'label' }
-  const cells: Cell[] = [
-    ...line('━━'),
-    gap,
-    ...[...named].map((ch): Cell => ({ ch, part: 'label' })),
-    gap,
-    ...line('━'.repeat(rule)),
-    ...(tail === '' ? [] : [...[...tail].map((ch): Cell => ({ ch, part: 'right' })), ...line('━━')]),
-  ]
-
-  return cells.slice(0, Math.max(columns, width))
-}
 
 const Track: ClientModule<Props, State> = (props, surface) => {
   const { Box, Text } = surface.elements
@@ -72,12 +51,12 @@ const Track: ClientModule<Props, State> = (props, surface) => {
     })
   }
 
-  const cells = cellsOf(props, Math.max(1, surface.columns || props.width))
+  const cells = trackCells(props.label, props.right, props.width, Math.max(1, surface.columns || props.width))
   const lit = new Map<number, string>()
 
   if (props.active) {
     // In at the left, and out past the right with its tail.
-    const head = (ref.phase % Math.max(1, props.cycle)) - props.start
+    const head = headOf(ref.phase, props.start, props.cycle)
 
     if (head >= 0 && head < props.lap) {
       lit.set(head, '●')

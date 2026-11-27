@@ -67,8 +67,8 @@ test('the wording: the mod’s default when empty, the verb in place of {}', () 
   expect(previewAt('pong', 'Working', 0).text).toBe('Working')
 })
 
-test('the registry has a preview for spinner only, keyed by mod name', () => {
-  expect([...PREVIEWS.keys()]).toEqual(['spinner'])
+test('the registry has spinner’s preview, keyed by mod name', () => {
+  expect([...PREVIEWS.keys()]).toContain('spinner')
   expect(PREVIEWS.get('spinner')).toBe(spinnerPreview)
   expect(spinnerPreview.mod).toBe('spinner')
   expect(spinnerPreview.styles).toEqual([...LOOKS.keys()])

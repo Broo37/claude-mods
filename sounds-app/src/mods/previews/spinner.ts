@@ -33,6 +33,7 @@ export function previewAt(style: unknown, format: unknown, elapsedMs: number): {
 }
 
 export const spinnerPreview = {
+  kind: 'spinner' as const,
   mod: 'spinner',
   /** The mod's options the preview reads: the animation and the wording. */
   options: { style: 'style', format: 'format' },

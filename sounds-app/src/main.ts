@@ -25,7 +25,8 @@ import type { Change, View } from './store'
 // saves a picture of the window; --tab mods takes it of the Mod settings tab,
 // and --review with the review panel open; --focus <mod> scrolls that mod's
 // section (and its preview) to the top first; --looks also opens its
-// animations pop-up.
+// animations pop-up, and --bigger opens the focused mod's preview pop-up
+// (spinner's animations, the others' "See it bigger…").
 // --home <dir> (or SOUNDS_APP_HOME) points it at another home folder, for
 // checks and tests; otherwise it is %USERPROFILE%.
 
@@ -195,6 +196,7 @@ function start() {
   if (isCheck) query.check = '1'
   if (isCheck && argv.includes('--review')) query.review = '1'
   if (isCheck && argv.includes('--looks')) query.looks = '1'
+  if (isCheck && argv.includes('--bigger')) query.bigger = '1'
   const focusAt = argv.indexOf('--focus')
   const focusMod = focusAt >= 0 ? argv[focusAt + 1] : undefined
   if (isCheck && focusMod !== undefined) query.focus = focusMod

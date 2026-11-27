@@ -355,6 +355,10 @@ void startTabs({ sounds: () => api.view(), takeSounds: take, mods: () => mods.re
   if (isCheck && startTab === 'mods' && focus !== null) mods.focus(focus)
   // --looks (checks only): the picture shows that mod's animations pop-up.
   if (isCheck && startTab === 'mods' && params.get('looks') === '1') document.querySelector<HTMLButtonElement>('.see-looks')?.click()
+  // --bigger (checks only): the picture shows the focused mod's preview pop-up.
+  if (isCheck && startTab === 'mods' && params.get('bigger') === '1' && focus !== null) {
+    document.querySelector<HTMLButtonElement>(`section.mod[data-mod="${CSS.escape(focus)}"] .see-more`)?.click()
+  }
   if (isCheck && startTab === 'mods' && params.get('review') === '1') await mods.openReview()
   api.ready(rows, sections)
 })
