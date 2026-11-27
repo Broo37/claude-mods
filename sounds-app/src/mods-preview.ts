@@ -6,7 +6,7 @@ import type { Cell, spinnerPreview } from './mods/previews/spinner'
 // Apply, and a gallery of every style, each playing. One requestAnimationFrame
 // loop plays every preview on screen; it stops while the window is hidden or
 // the tab isn't shown, and wake() starts it again. Nothing here stages or
-// writes; a gallery click goes through the tab's own stage path.
+// writes; a gallery pick goes through the tab's own stage path.
 
 type Player = {
   preview: typeof spinnerPreview
@@ -129,7 +129,16 @@ export function previewBlock(
     tile.dataset.look = name
     tile.setAttribute('aria-pressed', String(isChosen))
     tile.setAttribute('aria-label', `Animation: ${name}`)
-    tile.addEventListener('click', () => pick(preview.options.style, name))
+    // Picked on the press, not the click: the press can blur a field whose edit
+    // stages and redraws the tab before the button comes up, and a click on a
+    // tile the redraw replaced never fires. A click from the keyboard (Enter,
+    // Space; detail 0) picks as before.
+    tile.addEventListener('pointerdown', e => {
+      if (e.button === 0 && !tile.disabled) pick(preview.options.style, name)
+    })
+    tile.addEventListener('click', e => {
+      if (e.detail === 0) pick(preview.options.style, name)
+    })
     loop.add(preview, tileCells, null, () => name, () => '')
     return tile
   })

@@ -1,4 +1,5 @@
 import type { AccountId, ApplyResult, ModsApi, ModsView, ReviewResult, Snapshot } from './api'
+import { editQueue } from './edit-queue'
 import { previewBlock, previewLoop } from './mods-preview'
 import type { ModSpec, OptionSpec } from './mods/catalog'
 import { loadMods } from './startup'
@@ -50,7 +51,6 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
   let view: ModsView | null = null
   let isLoaded = false
   let account: AccountId = 'personal'
-  let busy = false
   // What the open review would write; Apply sends exactly this back.
   let reviewed: Snapshot | null = null
 
@@ -64,15 +64,10 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
     draw()
   }
 
-  async function stage(mod: string, option: string, value: unknown) {
-    if (busy) return
-    busy = true
-    try {
-      take(await api.stage(account, mod, option, value))
-    } finally {
-      busy = false
-    }
-  }
+  // Every edit is kept and staged in turn, in the account shown when it was
+  // made; the tab redraws once nothing is left waiting.
+  const edits = editQueue(e => api.stage(e.account, e.mod, e.option, e.value), take)
+  const stage = (mod: string, option: string, value: unknown) => edits.push({ account, mod, option, value })
 
   function control(mod: ModSpec, option: string, spec: OptionSpec, value: unknown, isOff: boolean): HTMLElement {
     const label = `${mod.name}: ${spec.title || option}`
@@ -80,7 +75,7 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
       const input = el('input', { type: 'checkbox', checked: value === true, disabled: isOff })
       input.setAttribute('aria-label', label)
       input.dataset.option = option
-      input.addEventListener('change', () => void stage(mod.name, option, input.checked))
+      input.addEventListener('change', () => stage(mod.name, option, input.checked))
       return el('label', { class: 'switch' }, input, el('span', { class: 'track' }, el('span', { class: 'knob' })))
     }
     if (spec.type === 'string' && spec.options !== undefined) {
@@ -90,7 +85,7 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
       if (typeof value === 'string' && !spec.options.includes(value)) select.prepend(el('option', { value, textContent: `${value} (not a choice)`, selected: true, disabled: true }))
       select.setAttribute('aria-label', label)
       select.dataset.option = option
-      select.addEventListener('change', () => void stage(mod.name, option, select.value))
+      select.addEventListener('change', () => stage(mod.name, option, select.value))
       return select
     }
     if (spec.type === 'number') {
@@ -104,14 +99,14 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
         const fits = Number.isFinite(n) && (spec.min === undefined || n >= spec.min) && (spec.max === undefined || n <= spec.max)
         input.classList.toggle('invalid', !fits)
         input.title = fits ? '' : `A number${spec.min !== undefined ? ` from ${spec.min}` : ''}${spec.max !== undefined ? ` up to ${spec.max}` : ''}`
-        if (fits) void stage(mod.name, option, n)
+        if (fits) stage(mod.name, option, n)
       })
       return input
     }
     const input = el('input', { type: 'text', value: typeof value === 'string' ? value : '', disabled: isOff, class: 'text', spellcheck: false })
     input.setAttribute('aria-label', label)
     input.dataset.option = option
-    input.addEventListener('change', () => void stage(mod.name, option, input.value))
+    input.addEventListener('change', () => stage(mod.name, option, input.value))
     input.addEventListener('keydown', e => {
       if (e.key === 'Enter') input.blur()
     })
@@ -153,7 +148,7 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
       if (control !== null) return control instanceof HTMLInputElement && control.type === 'checkbox' ? control.checked : control.value
       return Object.hasOwn(staged, option) ? staged[option] : v.current[account][mod.name]?.[option]
     }
-    const preview = previewBlock(loop, mod.name, read, (option, value) => void stage(mod.name, option, value), isOff)
+    const preview = previewBlock(loop, mod.name, read, (option, value) => stage(mod.name, option, value), isOff)
     if (preview !== null) node.append(preview)
     return node
   }
@@ -239,11 +234,14 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
   }
   const openReview = async () => {
     applied.hidden = true
+    // The review shows every edit made so far, so it waits for those still staging.
+    await edits.idle()
     showReview(await api.review())
   }
   reviewButton.addEventListener('click', () => void openReview())
   discardButton.addEventListener('click', async () => {
     applied.hidden = true
+    await edits.idle()
     take(await api.discard())
   })
   const closeReview = () => {
