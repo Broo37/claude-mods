@@ -1,6 +1,6 @@
 {
   "name": "sounds",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Every notification sound from one place: mute for a while, switch moments on or off and pick clips with /sound, on 31 hook moments",
   "author": { "name": "Broo37" },
   "types": "./types/index.d.ts",

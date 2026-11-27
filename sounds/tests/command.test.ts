@@ -61,17 +61,18 @@ test('a mod start leaves settings alone and says the hooks are out of date', asy
   expect(isHooksStale).toBe(true)
   expect(w.files.get(P.settings)).toBe(OLD_SETTINGS)
   expect(w.files.has(P.backup)).toBe(false)
-  expect(await runSound(io, P, '')).toContain(`The sound hooks of this account are out of date. Run once: ! ${SYNC}`)
+  expect(await runSound(io, P, '')).toContain(
+    `This account's settings.json still has its old sound hooks, so sounds play twice. Take them out once with: ! ${SYNC}`,
+  )
 })
 
-test('a busy moment from the mod says to run the sync', async () => {
+test('a busy moment turns on at once, settings untouched', async () => {
   const w = fake()
   w.files.set(P.settings, '{}')
   w.files.set(P.sounds, showSounds(withEvent(defaults(), 'tool-start', { clip: 'akh.mp3' })))
   const io: Io = { ...w.io, syncHint: SYNC }
-  expect(await runSound(io, P, 'on tool-start')).toBe(
-    `"Any tool starts" is on. Its hook goes in with: ! ${SYNC} — then it plays from your next session.`,
-  )
+  expect(await runSound(io, P, 'on tool-start')).toBe('"Any tool starts" is on.')
+  expect(soundsIn(w.files).events['tool-start']).toEqual({ on: true, clip: 'akh.mp3' })
   expect(w.files.get(P.settings)).toBe('{}')
 })
 
@@ -93,12 +94,12 @@ test('an old line never overrides a clip already picked', async () => {
   expect(soundsIn(w.files).events.finished).toEqual({ on: false, clip: 'bruh.mp3' })
 })
 
-test('writes settings only when the sound lines change', async () => {
+test('takes the old sound lines out of settings, once', async () => {
   const w = fake()
   w.files.set(P.settings, OLD_SETTINGS)
   await startUp(w.io, P, 'player text')
   const first = w.files.get(P.settings)
-  expect(first).toContain('-Event finished')
+  expect(first).not.toContain('play-sound.ps1')
   expect(first).toContain('python guard.py')
   let writes = 0
   const counting: Io = { ...w.io, write: async (path, text) => { if (path === P.settings) writes++; w.files.set(path, text) } }
@@ -150,16 +151,6 @@ test('unmute clears the mute file', async () => {
   expect(await runSound(w.io, P, 'unmute')).toBe('Sounds are back on.')
   expect(w.files.has(P.muted)).toBe(false)
   expect(soundsIn(w.files)).toMatchObject({ enabled: true, mutedUntil: null })
-})
-
-test('busy on rewrites settings and says next session', async () => {
-  const w = fake()
-  w.files.set(P.settings, '{}')
-  w.files.set(P.sounds, showSounds(withEvent(defaults(), 'tool-start', { clip: 'akh.mp3' })))
-  expect(await runSound(w.io, P, 'on tool-start')).toBe('"Any tool starts" is on. It starts playing from your next session.')
-  expect(w.files.get(P.settings)).toContain('-Event tool-start')
-  expect(await runSound(w.io, P, 'off tool-start')).toBe('"Any tool starts" is off.')
-  expect(w.files.get(P.settings)).not.toContain('-Event tool-start')
 })
 
 test('turning on a moment with no clip points to the picker', async () => {

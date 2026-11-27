@@ -1,6 +1,6 @@
 import { EVENTS, eventOf } from './events'
 import type { SoundEvent } from './events'
-import { oldLines, rewriteHooks, seedFrom } from './install'
+import { oldLines, removeSoundLines, seedFrom } from './install'
 import { isMutedNow, parseDuration, parseSounds, showSounds, withEvent } from './settings-file'
 import type { Sounds } from './settings-file'
 
@@ -75,20 +75,21 @@ async function loadWhole(io: Io, p: Paths): Promise<{ sounds: Sounds; isBad: boo
 
 const saveSounds = (io: Io, p: Paths, s: Sounds) => io.write(p.sounds, showSounds(s))
 
-// Whether this account's sound hook lines differ from what the file asks for.
-// Settings that can't be read count as in line: nothing would touch them.
-export async function hooksStale(io: Io, p: Paths, s: Sounds): Promise<boolean> {
+// Whether this account's settings.json still has sound lines, which would
+// play a second time beside the mod. Settings that can't be read count as
+// clean: nothing would touch them.
+export async function hooksStale(io: Io, p: Paths): Promise<boolean> {
   try {
-    return rewriteHooks(JSON.parse((await io.read(p.settings)) ?? '{}'), s, p.player).changed
+    return removeSoundLines(JSON.parse((await io.read(p.settings)) ?? '{}')).changed
   } catch {
     return false
   }
 }
 
-// Brings this account's sound hook lines in line with the file. Settings that
-// can't be read are left exactly as they are, and so is every setting when
-// this Io may not write them.
-export async function syncSettings(io: Io, p: Paths, s: Sounds): Promise<boolean> {
+// Takes this account's sound lines out of settings.json. Settings that can't
+// be read are left exactly as they are, and so is every setting when this Io
+// may not write them.
+export async function syncSettings(io: Io, p: Paths): Promise<boolean> {
   if (io.syncHint !== undefined) return false
   const text = await io.read(p.settings)
   let settings: unknown
@@ -97,7 +98,7 @@ export async function syncSettings(io: Io, p: Paths, s: Sounds): Promise<boolean
   } catch {
     return false
   }
-  const { settings: next, changed } = rewriteHooks(settings, s, p.player)
+  const { settings: next, changed } = removeSoundLines(settings)
   if (!changed) return false
   if (text !== null && !(await io.exists(p.backup))) await io.write(p.backup, text)
   await io.write(p.settings, JSON.stringify(next, null, 2) + '\n')
@@ -125,8 +126,8 @@ export async function startUp(io: Io, p: Paths, playerText: string | null): Prom
     isAdopted = true
   }
   if (isAdopted) await saveSounds(io, p, sounds)
-  await syncSettings(io, p, sounds)
-  return { sounds, isHooksStale: await hooksStale(io, p, sounds), wasBad: whole.isBad }
+  await syncSettings(io, p)
+  return { sounds, isHooksStale: await hooksStale(io, p), wasBad: whole.isBad }
 }
 
 // Pages the clips through a 2-4 option question: three and "More clips" while
@@ -184,7 +185,9 @@ async function status(io: Io, p: Paths, s: Sounds): Promise<string> {
     rows.push(`sounds.json could not be read, so every moment was reset. Your old copy is ${p.sounds}.bad (delete it to hide this line).`)
   }
   if (await io.exists(p.muted)) rows.push('The mute file is there too: /sound unmute removes it.')
-  if (io.syncHint !== undefined && (await hooksStale(io, p, s))) rows.push(`The sound hooks of this account are out of date. Run once: ! ${io.syncHint}`)
+  if (io.syncHint !== undefined && (await hooksStale(io, p))) {
+    rows.push(`This account's settings.json still has its old sound hooks, so sounds play twice. Take them out once with: ! ${io.syncHint}`)
+  }
   const clips = new Set(await clipsIn(io, s.folder))
   const on = EVENTS.filter(e => s.events[e.key]?.on)
   if (on.length === 0) rows.push('No moment is on. /sound list shows them all.')
@@ -201,16 +204,11 @@ const listOf = (s: Sounds) =>
     return `${one.on ? '●' : '○'} ${e.key} · ${e.label} · ${one.clip === '' ? 'no clip' : one.clip}${e.busy ? ' · busy' : ''}`
   }).join('\n')
 
-// Saves a moment's change, and for a busy one its hook line too.
 async function change(io: Io, p: Paths, s: Sounds, e: SoundEvent, edit: { on?: boolean; clip?: string }): Promise<Sounds> {
   const next = withEvent(s, e.key, edit)
   await saveSounds(io, p, next)
-  if (e.busy) await syncSettings(io, p, next)
   return next
 }
-
-const nextSession = (io: Io, e: SoundEvent) =>
-  !e.busy ? '' : io.syncHint !== undefined ? ` Its hook goes in with: ! ${io.syncHint} — then it plays from your next session.` : ' It starts playing from your next session.'
 
 export async function runSound(io: Io, p: Paths, args: string): Promise<string> {
   const [verb = '', key = '', ...rest] = args.trim().split(/\s+/).filter(w => w !== '')
@@ -245,7 +243,7 @@ export async function runSound(io: Io, p: Paths, args: string): Promise<string> 
   switch (verb.toLowerCase()) {
     case 'on':
       s = await change(io, p, s, e, { on: true })
-      return settingOf(s, e.key).clip === '' ? `${label} is on, but has no clip yet: /sound pick ${e.key}` : `${label} is on.${nextSession(io, e)}`
+      return settingOf(s, e.key).clip === '' ? `${label} is on, but has no clip yet: /sound pick ${e.key}` : `${label} is on.`
     case 'off':
       await change(io, p, s, e, { on: false })
       return `${label} is off.`
@@ -255,14 +253,14 @@ export async function runSound(io: Io, p: Paths, args: string): Promise<string> 
       const clip = await pickClip(io.ask, e.label, clips)
       if (clip === null) return 'Nothing picked.'
       await change(io, p, s, e, { on: true, clip })
-      return `${label} now plays ${clip}.${nextSession(io, e)}`
+      return `${label} now plays ${clip}.`
     }
     case 'set': {
       const clip = rest.join(' ')
       const clips = await clipsIn(io, s.folder)
       if (!clips.includes(clip)) return `No clip called ${clip} in ${s.folder}.`
       await change(io, p, s, e, { on: true, clip })
-      return `${label} now plays ${clip}.${nextSession(io, e)}`
+      return `${label} now plays ${clip}.`
     }
     case 'test': {
       const clip = settingOf(s, e.key).clip

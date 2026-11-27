@@ -1,6 +1,7 @@
-// Puts the sound hook lines of your settings.json in line with sounds.json.
-// The sounds mod can't do this itself: Claude Code refuses a mod's write to a
-// settings file. Run it yourself, with Bun:
+// Takes the old sound hook lines out of your settings.json: the sounds mod
+// plays every sound itself, so a line left there would play it twice. The mod
+// can't do this itself, since Claude Code refuses a mod's write to a settings
+// file. Run it yourself, with Bun:
 //
 //   bun sounds/scripts/sync-hooks.ts            both accounts that exist
 //   bun sounds/scripts/sync-hooks.ts <dir> ...  only these config folders
@@ -36,7 +37,7 @@ const player = readFileSync(join(import.meta.dir, 'play-sound.ps1'), 'utf8')
 
 for (const dir of dirs) {
   const p = pathsOf(home, dir)
-  const before = await hooksStale(io, p, (await startUp({ ...io, syncHint: 'dry' }, p, player)).sounds)
+  const before = await hooksStale(io, p)
   const { isHooksStale } = await startUp(io, p, player)
-  console.log(`${p.settings}: ${before ? (isHooksStale ? 'could not be brought in line' : 'sound hooks updated') : 'already in line'}`)
+  console.log(`${p.settings}: ${before ? (isHooksStale ? 'could not be changed' : 'old sound hooks taken out') : 'no sound hooks left'}`)
 }

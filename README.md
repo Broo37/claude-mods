@@ -149,20 +149,20 @@ Each card covers one mod: what it does, what to type and what you can set. Setti
 
 ### 🔔 `sounds`
 
-- **What:** every notification sound from one place, for both your accounts. Your sound hooks keep firing, but each one now asks one shared file, `~/.claude/hooks/sounds.json`, whether to play and which clip. A change counts at once, even in sessions already open. 31 moments can have a sound: the turn finishing, a question, a permission prompt, a message sent, compacting, a model switch and more. Six busy ones, such as any tool starting, fire on every call, so they start from your next session.
+- **What:** every notification sound from one place, for both your accounts. The mod plays each sound itself, asking one shared file, `~/.claude/hooks/sounds.json`, whether to play and which clip, so no sound lines are needed in `settings.json`. A change counts at once, even in sessions already open. 31 moments can have a sound: the turn finishing, a question, a permission prompt, a message sent, compacting, a model switch and more. Six busy ones, such as any tool starting, fire on every call.
 - **Type:**
   - `/sound`: what's on and whether you're muted. `/sound list`: all 31 moments.
   - `/sound mute` until you unmute, or `/sound mute 30m`, `1h`, `2h30m` for a meeting. `/sound unmute`.
   - `/sound on <moment>`, `/sound off <moment>`.
   - `/sound pick <moment>` asks which clip, three at a time. `/sound set <moment> <clip>`, `/sound test <moment>`.
 - **Set:** `Sounds` (on): the master switch, the same as `/sound mute` and `/sound unmute`.
-- **Hook lines:** Claude Code doesn't let a mod write `settings.json`, so the sound lines there go in with a script you run once, and again after turning a busy moment on or off. `/sound` tells you when they're out of date:
+- **Old hook lines:** sound lines from before the mod would play each sound twice. Claude Code doesn't let a mod write `settings.json`, so they come out with a script you run once. `/sound` tells you when any are left:
 
   ```
   bun sounds/scripts/sync-hooks.ts
   ```
 
-  It changes only lines that call the player, in both accounts, and backs each file up first as `settings.json.sounds-backup`. A file named `sounds.muted` next to the player still mutes everything.
+  It takes out only lines that call the player, in both accounts, and backs each file up first as `settings.json.sounds-backup`. A file named `sounds.muted` next to the player still mutes everything.
 
 ## Clean View
 

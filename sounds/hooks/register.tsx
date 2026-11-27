@@ -2,11 +2,13 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { loadSounds, pathsOf, runSound, startUp } from './command'
 import type { Io, Paths } from './command'
-import { showSounds } from './settings-file'
+import { HOOKS, momentsFor } from './moments'
+import { parseSounds, showSounds } from './settings-file'
 
-// Sounds: every notification sound from one file the player reads on every
-// play. The hooks keep firing as Claude Code's own; this mod owns the file,
-// the player and the sound lines of this account's settings.json, and /sound.
+// Sounds: every notification sound from one file, played by this mod itself.
+// It hears each hook moment as a classic event, asks sounds.json which clips
+// are on, and hands each to the player, which plays it in the background.
+// settings.json needs no sound line: the old ones come out with sync-hooks.
 
 let paths: Paths | null = null
 
@@ -28,15 +30,32 @@ const ioOf = ($: EngineInterface, p: Paths): Io => ({
   ),
   now: () => Date.now(),
   ask: (question, options) => $.ui.ask(question, { options, header: 'Sound' }),
-  play: key =>
-    $.process
-      .run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', p.player, '-Event', key, '-Force'], {
-        timeoutMs: 15_000,
-      })
-      .then(() => undefined),
+  play: key => runPlayer($, p, key, true),
   // The engine refuses a mod's write to settings.json: the script does it.
   syncHint: syncCommand($),
 })
+
+const runPlayer = ($: EngineInterface, p: Paths, key: string, isForced: boolean) =>
+  $.process
+    .run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', p.player, '-Event', key, ...(isForced ? ['-Force'] : [])], {
+      timeoutMs: 15_000,
+    })
+    .then(() => undefined)
+
+// The clips a hook moment plays, started and not waited for: the moment goes
+// on at once, and a player that fails stays silent.
+async function playFor($: EngineInterface, hook: string, e: unknown) {
+  paths ??= await setUp($)
+  const p = paths
+  const text = await $.fs.read(p.sounds).then(
+    t => (typeof t === 'string' ? t : null),
+    () => null,
+  )
+  const { sounds, isBad } = parseSounds(text)
+  if (text === null || isBad) return
+  const input = e !== null && typeof e === 'object' ? (e as Record<string, unknown>) : {}
+  for (const key of momentsFor(hook, input, sounds, Date.now())) void runPlayer($, p, key, false).catch(() => undefined)
+}
 
 const syncCommand = ($: EngineInterface) => `bun "${$.plugin.root.replace(/\//g, '\\')}\\scripts\\sync-hooks.ts"`
 
@@ -91,6 +110,16 @@ export const register: Register = on => {
     await followFile($, sounds.enabled)
     return { text }
   })
+
+  // Every hook moment, heard after the hooks beneath it. PreToolUse comes as
+  // a tool call, which names no hook: the only one that carries `tool`.
+  on('classic.*', async ($, e, next) => {
+    const result = await next(e as never)
+    const input = e as unknown as Record<string, unknown>
+    const hook = typeof input.hook_event_name === 'string' ? input.hook_event_name : typeof input.tool === 'string' ? 'PreToolUse' : ''
+    if (HOOKS.includes(hook)) void playFor($, hook, input).catch(() => undefined)
+    return result
+  }).catch(($, e, next) => next(e as never))
 
   // The master row, changed in the menu: the file takes its word.
   on('config.set', async ($, e, next) => {

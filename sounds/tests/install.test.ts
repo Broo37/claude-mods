@@ -1,8 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { EVENTS, NEVER } from '../hooks/events'
-import { oldLines, rewriteHooks, seedFrom } from '../hooks/install'
-import { DEFAULT_FOLDER, defaults, withEvent } from '../hooks/settings-file'
+import { oldLines, removeSoundLines, seedFrom } from '../hooks/install'
+import { DEFAULT_FOLDER } from '../hooks/settings-file'
 
 const PLAYER = 'C:\\Users\\admin\\.claude\\hooks\\play-sound.ps1'
 const CLIPS = 'D:\\Media\\Music\\notification'
@@ -36,37 +35,17 @@ const MAIN = () => ({
 
 type Group = { matcher?: string; hooks: { command?: string }[] }
 const hooksOf = (s: unknown) => (s as { hooks: Record<string, Group[]> }).hooks
-const soundKeys = (s: unknown) =>
-  Object.values(hooksOf(s))
-    .flat()
-    .flatMap(g => g.hooks)
-    .map(h => /-Event ([\w-]+)$/.exec(h.command ?? '')?.[1])
-    .filter((k): k is string => k !== undefined)
-
-test('adds every calm moment and no busy one', () => {
-  const { settings } = rewriteHooks({}, defaults(), PLAYER)
-  expect(soundKeys(settings).sort()).toEqual(EVENTS.filter(e => !e.busy).map(e => e.key).sort())
-  expect(hooksOf(settings).Stop).toEqual([
-    { hooks: [{ type: 'command', command: `& "${PLAYER}" -Event finished`, shell: 'powershell', async: true }] },
-  ])
-})
-
-test('adds a busy moment only when on', () => {
-  const { settings } = rewriteHooks({}, withEvent(defaults(), 'tool-start', { on: true }), PLAYER)
-  expect(soundKeys(settings)).toContain('tool-start')
-  expect(soundKeys(settings)).not.toContain('file-changed')
-  const pre = hooksOf(settings).PreToolUse
-  expect(pre?.find(g => g.hooks[0]?.command?.endsWith('tool-start'))?.matcher).toBeUndefined()
-})
-
-test('converts old lines and keeps their matchers', () => {
-  const { settings, changed } = rewriteHooks(MAIN(), defaults(), PLAYER)
+test('removes every sound line and adds none', () => {
+  const { settings, changed } = removeSoundLines(MAIN())
   expect(changed).toBe(true)
-  const all = JSON.stringify(settings)
-  expect(all).not.toContain('.mp3')
-  expect(hooksOf(settings).SessionEnd).toEqual([
-    { matcher: 'logout|prompt_input_exit|resume|clear', hooks: [{ type: 'command', command: `& "${PLAYER}" -Event session-end`, shell: 'powershell', async: true }] },
-  ])
+  expect(JSON.stringify(settings)).not.toContain('play-sound.ps1')
+  expect(hooksOf(settings)).toEqual({ PreToolUse: [GATE, RG] })
+})
+
+test('removes -Event lines too', () => {
+  const line = { type: 'command', command: `& "${PLAYER}" -Event finished`, shell: 'powershell', async: true }
+  const { settings } = removeSoundLines({ hooks: { Stop: [{ hooks: [line] }] } })
+  expect(hooksOf(settings)).toEqual({})
 })
 
 test('seeds from old lines', () => {
@@ -82,48 +61,39 @@ test('seeds from old lines', () => {
 test('an old line with no matcher maps to the only moment on its hook', () => {
   const personal = { hooks: { PermissionRequest: [{ hooks: [old('bruh.mp3')] }] } }
   expect(oldLines(personal)).toEqual({ permission: { clip: 'bruh.mp3', folder: CLIPS } })
-  const { settings } = rewriteHooks(personal, defaults(), PLAYER)
-  expect(hooksOf(settings).PermissionRequest).toHaveLength(1)
+  expect(hooksOf(removeSoundLines(personal).settings)).toEqual({})
 })
 
 test('keeps the safety hooks untouched', () => {
-  const { settings } = rewriteHooks(MAIN(), defaults(), PLAYER)
-  expect(hooksOf(settings).PreToolUse?.slice(0, 2)).toEqual([GATE, RG])
+  const { settings } = removeSoundLines(MAIN())
+  expect(hooksOf(settings).PreToolUse).toEqual([GATE, RG])
   expect((settings as { model: string }).model).toBe('opus')
 })
 
 test('keeps a sibling hook in the same group', () => {
   const sibling = { type: 'command', command: 'echo hi' }
   const input = { hooks: { Stop: [{ hooks: [sibling, old('hutao-yahoo.mp3')] }] } }
-  const { settings } = rewriteHooks(input, defaults(), PLAYER)
-  expect(hooksOf(settings).Stop?.[0]).toEqual({ hooks: [sibling] })
-  expect(hooksOf(settings).Stop).toHaveLength(2)
+  const { settings } = removeSoundLines(input)
+  expect(hooksOf(settings).Stop).toEqual([{ hooks: [sibling] }])
 })
 
 test('leaves an unknown play-sound line alone', () => {
   const odd = { matcher: 'Read', hooks: [old('akh.mp3')] }
   const unknown = { hooks: [{ type: 'command', command: `& "${PLAYER}" -Event mystery` }] }
   const input = { hooks: { PostToolUse: [odd], Stop: [unknown] } }
-  const { settings } = rewriteHooks(input, defaults(), PLAYER)
+  const { settings } = removeSoundLines(input)
   expect(hooksOf(settings).PostToolUse).toEqual([odd])
   expect(hooksOf(settings).Stop?.[0]).toEqual(unknown)
 })
 
 test('second run changes nothing', () => {
-  const first = rewriteHooks(MAIN(), defaults(), PLAYER).settings
-  const again = rewriteHooks(JSON.parse(JSON.stringify(first)), defaults(), PLAYER)
+  const first = removeSoundLines(MAIN()).settings
+  const again = removeSoundLines(JSON.parse(JSON.stringify(first)))
   expect(again.changed).toBe(false)
   expect(again.settings).toEqual(first)
 })
 
-test('turning a busy moment off removes its line', () => {
-  const on = rewriteHooks({}, withEvent(defaults(), 'file-changed', { on: true }), PLAYER).settings
-  const off = rewriteHooks(on, defaults(), PLAYER)
-  expect(off.changed).toBe(true)
-  expect(hooksOf(off.settings).FileChanged).toBeUndefined()
-})
-
-test('never writes a never-offered hook', () => {
-  const { settings } = rewriteHooks({}, defaults(), PLAYER)
-  for (const name of NEVER) expect(hooksOf(settings)[name]).toBeUndefined()
+test('settings with no sound line stay as they are', () => {
+  expect(removeSoundLines({ model: 'opus' })).toEqual({ settings: { model: 'opus' }, changed: false })
+  expect(removeSoundLines({ hooks: { PreToolUse: [GATE] } }).changed).toBe(false)
 })

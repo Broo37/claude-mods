@@ -77,21 +77,16 @@ export function seedFrom(old: Record<string, { clip: string; folder: string }>):
   return sounds
 }
 
-const lineFor = (key: string, playerPath: string) => ({
-  type: 'command',
-  command: `& "${playerPath}" -Event ${key}`,
-  shell: 'powershell',
-  async: true,
-})
-
-export function rewriteHooks(settings: unknown, sounds: Sounds, playerPath: string): { settings: unknown; changed: boolean } {
+// settings.json less every sound line this mod can place; the mod plays the
+// sounds itself now. A group or hook left empty by that goes with it.
+export function removeSoundLines(settings: unknown): { settings: unknown; changed: boolean } {
   const top = recordOf(settings)
-  if (top === null) return { settings, changed: false }
-  if (top.hooks !== undefined && recordOf(top.hooks) === null) return { settings, changed: false }
+  const all = recordOf(top?.hooks)
+  if (top === null || all === null) return { settings, changed: false }
 
   const hooks: Record<string, unknown> = {}
-  const emptied = new Set<string>()
-  for (const [name, value] of Object.entries(recordOf(top.hooks) ?? {})) {
+  let changed = false
+  for (const [name, value] of Object.entries(all)) {
     if (!Array.isArray(value)) {
       hooks[name] = value
       continue
@@ -105,21 +100,12 @@ export function rewriteHooks(settings: unknown, sounds: Sounds, playerPath: stri
       }
       const lines = (g.hooks as Hook[]).filter(line => ownerOf(name, g.matcher, line) === undefined)
       if (lines.length === (g.hooks as Hook[]).length) kept.push(group)
-      else if (lines.length > 0) kept.push({ ...g, hooks: lines })
+      else {
+        changed = true
+        if (lines.length > 0) kept.push({ ...g, hooks: lines })
+      }
     }
-    if (kept.length === 0 && value.length > 0) emptied.add(name)
-    hooks[name] = kept
+    if (kept.length > 0 || value.length === 0) hooks[name] = kept
   }
-
-  for (const event of EVENTS) {
-    if (event.busy && sounds.events[event.key]?.on !== true) continue
-    const group = event.matcher === undefined ? { hooks: [lineFor(event.key, playerPath)] } : { matcher: event.matcher, hooks: [lineFor(event.key, playerPath)] }
-    const list = Array.isArray(hooks[event.hook]) ? (hooks[event.hook] as unknown[]) : []
-    hooks[event.hook] = [...list, group]
-    emptied.delete(event.hook)
-  }
-  for (const name of emptied) delete hooks[name]
-
-  const next = { ...top, hooks }
-  return { settings: next, changed: JSON.stringify(next) !== JSON.stringify(settings) }
+  return changed ? { settings: { ...top, hooks }, changed } : { settings, changed }
 }
