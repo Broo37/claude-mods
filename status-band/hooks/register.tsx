@@ -7,6 +7,7 @@ import { boxHeight, columnRows } from './column'
 import { limitsPanelOf, sessionsPanelOf } from './deck'
 import { PALETTE, barCells, barSpans, glintCells, rgb, spinnerCell } from './format'
 import type { BarKind, BarSpan } from './format'
+import { FRAME_MS, GLINT_REACH, GLINT_STEP, WORK_GAP_MS } from './glint'
 import { boardOf, hasBeat, hintRest, hintShift, isAtWork, linesOf, positionOf, sizeOf } from './layout'
 import type { Position, Segment, Size } from './layout'
 import {
@@ -178,15 +179,9 @@ let settingsEffort: string | undefined
 // The account does not change under a running session, so it is read once.
 let account: string | undefined
 
-// One frame of a sweep, how far the glint moves in it, and how far its light reaches.
-const FRAME_MS = 50
-
-const GLINT_STEP = 2
-
-const GLINT_REACH = 2
-
-// How long after a sweep starts the next may start while Claude works.
-const WORK_GAP_MS = 3500
+// One frame of a sweep, how far the glint moves in it, how far its light
+// reaches, and how long after a sweep starts the next may start while Claude
+// works: glint.ts, which the sounds app's preview reads too.
 
 // How long a state write is given to reach the screen before a sweep runs over it.
 const SETTLE_MS = 150
