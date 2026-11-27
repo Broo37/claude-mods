@@ -1,7 +1,9 @@
 import type { AccountId, ApplyResult, ModsApi, ModsView, ReviewResult, Snapshot } from './api'
 import { editQueue } from './edit-queue'
-import { previewBlock, previewLoop } from './mods-preview'
+import { openPopupIn, previewBlock, previewLoop, reopenPopup } from './mods-preview'
 import type { ModSpec, OptionSpec } from './mods/catalog'
+import type { FocusedField } from './redraw-keep'
+import { keepAcrossRedraw } from './redraw-keep'
 import { loadMods } from './startup'
 
 // The Mod settings tab: an account switch, one section per mod of this repo
@@ -88,25 +90,42 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
       select.addEventListener('change', () => stage(mod.name, option, select.value))
       return select
     }
+    // A field's `drawn` is what it held when drawn or last staged: typing that
+    // differs is not staged yet, and a redraw keeps it (redraw-keep.ts). It
+    // stages on change and on leaving it, once per value: a value a redraw put
+    // back is staged when the field is left, even with no change event.
     if (spec.type === 'number') {
       const input = el('input', { type: 'number', value: typeof value === 'number' ? String(value) : '', disabled: isOff, class: 'number' })
       if (spec.min !== undefined) input.min = String(spec.min)
       if (spec.max !== undefined) input.max = String(spec.max)
       input.setAttribute('aria-label', label)
       input.dataset.option = option
-      input.addEventListener('change', () => {
+      input.dataset.drawn = input.value
+      const commit = () => {
+        if (input.value === input.dataset.drawn) return
         const n = input.valueAsNumber
         const fits = Number.isFinite(n) && (spec.min === undefined || n >= spec.min) && (spec.max === undefined || n <= spec.max)
         input.classList.toggle('invalid', !fits)
         input.title = fits ? '' : `A number${spec.min !== undefined ? ` from ${spec.min}` : ''}${spec.max !== undefined ? ` up to ${spec.max}` : ''}`
-        if (fits) stage(mod.name, option, n)
-      })
+        if (!fits) return
+        input.dataset.drawn = input.value
+        stage(mod.name, option, n)
+      }
+      input.addEventListener('change', commit)
+      input.addEventListener('blur', commit)
       return input
     }
     const input = el('input', { type: 'text', value: typeof value === 'string' ? value : '', disabled: isOff, class: 'text', spellcheck: false })
     input.setAttribute('aria-label', label)
     input.dataset.option = option
-    input.addEventListener('change', () => stage(mod.name, option, input.value))
+    input.dataset.drawn = input.value
+    const commit = () => {
+      if (input.value === input.dataset.drawn) return
+      input.dataset.drawn = input.value
+      stage(mod.name, option, input.value)
+    }
+    input.addEventListener('change', commit)
+    input.addEventListener('blur', commit)
     input.addEventListener('keydown', e => {
       if (e.key === 'Enter') input.blur()
     })
@@ -153,6 +172,31 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
     return node
   }
 
+  // The option control under the list that has the focus, as keepAcrossRedraw reads it.
+  function focusedField(): FocusedField | null {
+    const focused = document.activeElement
+    if (!(focused instanceof HTMLInputElement || focused instanceof HTMLSelectElement) || !list.contains(focused)) return null
+    const mod = focused.closest<HTMLElement>('section.mod')?.dataset.mod
+    const option = focused.dataset.option
+    if (mod === undefined || option === undefined) return null
+    const isField = focused instanceof HTMLInputElement && (focused.type === 'text' || focused.type === 'number')
+    const kind = isField ? (focused.type as 'text' | 'number') : 'other'
+    const value = focused instanceof HTMLInputElement && focused.type === 'checkbox' ? String(focused.checked) : focused.value
+    // A number field has no caret to read (its selectionStart is null).
+    const at = focused instanceof HTMLInputElement && kind === 'text' ? [focused.selectionStart, focused.selectionEnd] : [null, null]
+    const selection = at[0] !== null && at[1] !== null ? ([at[0], at[1]] as const) : null
+    return { mod, option, kind, value, drawn: focused.dataset.drawn ?? value, selection }
+  }
+
+  function restoreField(kept: NonNullable<ReturnType<typeof keepAcrossRedraw>['field']>) {
+    const section = list.querySelector<HTMLElement>(`section.mod[data-mod="${CSS.escape(kept.mod)}"]`)
+    const control = section?.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-option="${CSS.escape(kept.option)}"]`)
+    if (control === null || control === undefined || control.disabled) return
+    if (kept.value !== null) control.value = kept.value
+    control.focus({ preventScroll: true })
+    if (kept.selection !== null && control instanceof HTMLInputElement && control.type === 'text') control.setSelectionRange(kept.selection[0], kept.selection[1])
+  }
+
   function draw() {
     if (view === null) return
     const v = view
@@ -169,11 +213,16 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
     problem.hidden = here.problem === null
     problem.querySelector('span')!.textContent = here.problem ?? ''
     const top = list.scrollTop
+    // Drawing anew replaces every control and pop-up: the open pop-up and the
+    // field being typed in are put back as they were.
+    const keep = keepAcrossRedraw({ popup: openPopupIn(list), field: focusedField() })
     loop.clear()
     list.replaceChildren(
       ...(v.catalog.length === 0 ? [el('p', { class: 'empty' }, 'No mod of this repo has options.')] : v.catalog.map(m => section(v, m, here.problem))),
     )
     list.scrollTop = top
+    if (keep.reopen !== null) reopenPopup(list, keep.reopen)
+    if (keep.field !== null) restoreField(keep.field)
     const n = stagedCount(v)
     count.textContent = countText(n)
     reviewButton.disabled = n === 0

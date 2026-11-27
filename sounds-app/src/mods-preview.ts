@@ -220,6 +220,21 @@ function popup(
   return { panel: dialog, show, hide, isOpen: () => dialog.open }
 }
 
+// Each preview block's pop-up, to open it again after the tab draws anew.
+const popups = new WeakMap<HTMLElement, { show: () => void; isOpen: () => boolean }>()
+
+/** The mod whose preview pop-up is open under `root`, if any. */
+export function openPopupIn(root: HTMLElement): string | null {
+  for (const block of root.querySelectorAll<HTMLElement>('[data-preview]')) if (popups.get(block)?.isOpen() === true) return block.dataset.preview ?? null
+  return null
+}
+
+/** Opens the preview pop-up of `mod` under `root` (one drawn anew). */
+export function reopenPopup(root: HTMLElement, mod: string) {
+  const block = root.querySelector<HTMLElement>(`[data-preview="${CSS.escape(mod)}"]`)
+  if (block !== null) popups.get(block)?.show()
+}
+
 /**
  * The preview block for a mod, or null for a mod without one. `read` gives an
  * option's value as the tab shows it now (its control, so typing shows before
@@ -234,8 +249,9 @@ export function previewBlock(
 ): HTMLElement | null {
   const found = PREVIEWS.get(mod)
   if (found === undefined) return null
-  const node = found.kind === 'rows' ? rowsBlock(loop, found, read) : spinnerBlock(loop, found, read, pick, isOff)
+  const { node, pop } = found.kind === 'rows' ? rowsBlock(loop, found, read) : spinnerBlock(loop, found, read, pick, isOff)
   node.dataset.preview = mod
+  if (pop !== null) popups.set(node, pop)
   return node
 }
 
@@ -265,11 +281,12 @@ function rowsBlock(loop: PreviewLoop, preview: RowsPreview, read: (option: strin
   const head = el('div', 'preview-head', el('span', 'option-title', 'Preview'))
   const kids: (Node | string)[] = [head, el('span', 'option-desc', preview.describe), line, note]
   const { bigger } = preview
+  let pop: ReturnType<typeof popup> | null = null
   if (bigger !== undefined) {
     const opener = el('button', 'see-more see-bigger', 'See it bigger…')
     opener.type = 'button'
     head.append(opener)
-    const { panel } = popup(
+    pop = popup(
       preview.mod,
       opener,
       bigger.title,
@@ -286,9 +303,9 @@ function rowsBlock(loop: PreviewLoop, preview: RowsPreview, read: (option: strin
         for (const rows of body.querySelectorAll<HTMLElement>('.term-rows')) loop.remove(rows)
       },
     )
-    kids.push(panel)
+    kids.push(pop.panel)
   }
-  return el('div', 'preview', ...kids)
+  return { node: el('div', 'preview', ...kids), pop }
 }
 
 function spinnerBlock(
@@ -317,7 +334,7 @@ function spinnerBlock(
   const chosen = typeof now === 'string' && preview.styles.includes(now) ? now : preview.styles[0]
   const opener = el('button', 'see-more see-looks', 'See all animations…')
   opener.type = 'button'
-  const { panel, hide } = popup(
+  const pop = popup(
     mod,
     opener,
     'Animations',
@@ -344,12 +361,12 @@ function spinnerBlock(
         tile.addEventListener('pointerdown', e => {
           if (e.button !== 0 || tile.disabled) return
           pick(preview.options.style, name)
-          hide()
+          pop.hide()
         })
         tile.addEventListener('click', e => {
           if (e.detail !== 0) return
           pick(preview.options.style, name)
-          hide()
+          pop.hide()
         })
         return tile
       })
@@ -363,5 +380,5 @@ function spinnerBlock(
   )
 
   const head = el('div', 'preview-head', el('span', 'option-title', 'Preview'), opener)
-  return el('div', 'preview', head, el('span', 'option-desc', 'The line as it will read while Claude works, after Apply.'), line, panel)
+  return { node: el('div', 'preview', head, el('span', 'option-desc', 'The line as it will read while Claude works, after Apply.'), line, pop.panel), pop }
 }
