@@ -113,6 +113,15 @@ async function loadWhole(io: Io, p: Paths): Promise<{ sounds: Sounds; isBad: boo
 
 const saveSounds = (io: Io, p: Paths, s: Sounds) => io.write(p.sounds, showSounds(s))
 
+// The file is shared with the window and other sessions, and a command may
+// wait on a question: each change reads the file again right before saving and
+// applies its one edit to that copy, so an edit made meanwhile is kept.
+async function update(io: Io, p: Paths, edit: (s: Sounds) => Sounds): Promise<Sounds> {
+  const next = edit(await loadSounds(io, p))
+  await saveSounds(io, p, next)
+  return next
+}
+
 // Whether this account's settings.json still has sound lines, which would
 // play a second time beside the mod. Settings that can't be read count as
 // clean: nothing would touch them.
@@ -242,11 +251,8 @@ const listOf = (s: Sounds) =>
     return `${one.on ? '●' : '○'} ${e.key} · ${e.label} · ${one.clip === '' ? 'no clip' : one.clip}${e.busy ? ' · busy' : ''}`
   }).join('\n')
 
-async function change(io: Io, p: Paths, s: Sounds, e: SoundEvent, edit: { on?: boolean; clip?: string }): Promise<Sounds> {
-  const next = withEvent(s, e.key, edit)
-  await saveSounds(io, p, next)
-  return next
-}
+const change = (io: Io, p: Paths, e: SoundEvent, edit: { on?: boolean; clip?: string }): Promise<Sounds> =>
+  update(io, p, s => withEvent(s, e.key, edit))
 
 export async function runSound(io: Io, p: Paths, args: string): Promise<string> {
   const [verb = '', key = '', ...rest] = args.trim().split(/\s+/).filter(w => w !== '')
@@ -259,17 +265,17 @@ export async function runSound(io: Io, p: Paths, args: string): Promise<string> 
       return listOf(s)
     case 'mute': {
       if (key === '') {
-        await saveSounds(io, p, { ...s, enabled: false })
+        await update(io, p, s => ({ ...s, enabled: false }))
         return 'Sounds are off. /sound unmute turns them back on.'
       }
       const ms = parseDuration(key)
       if (ms === null) return 'Say /sound mute, or /sound mute 30m, 1h or 2h30m.'
       const until = io.now() + ms
-      await saveSounds(io, p, { ...s, mutedUntil: until })
+      await update(io, p, s => ({ ...s, mutedUntil: until }))
       return `Muted until ${hhmm(until)}.`
     }
     case 'unmute':
-      await saveSounds(io, p, { ...s, enabled: true, mutedUntil: null })
+      await update(io, p, s => ({ ...s, enabled: true, mutedUntil: null }))
       if (await io.exists(p.muted)) await io.remove(p.muted)
       return 'Sounds are back on.'
     case 'app':
@@ -282,24 +288,24 @@ export async function runSound(io: Io, p: Paths, args: string): Promise<string> 
 
   switch (verb.toLowerCase()) {
     case 'on':
-      s = await change(io, p, s, e, { on: true })
+      s = await change(io, p, e, { on: true })
       return settingOf(s, e.key).clip === '' ? `${label} is on, but has no clip yet: /sound pick ${e.key}` : `${label} is on.`
     case 'off':
-      await change(io, p, s, e, { on: false })
+      await change(io, p, e, { on: false })
       return `${label} is off.`
     case 'pick': {
       const clips = await clipsIn(io, s.folder)
       if (clips.length === 0) return `No mp3 files in ${s.folder}.`
       const clip = await pickClip(io.ask, e.label, clips)
       if (clip === null) return 'Nothing picked.'
-      await change(io, p, s, e, { on: true, clip })
+      await change(io, p, e, { on: true, clip })
       return `${label} now plays ${clip}.`
     }
     case 'set': {
       const clip = rest.join(' ')
       const clips = await clipsIn(io, s.folder)
       if (!clips.includes(clip)) return `No clip called ${clip} in ${s.folder}.`
-      await change(io, p, s, e, { on: true, clip })
+      await change(io, p, e, { on: true, clip })
       return `${label} now plays ${clip}.`
     }
     case 'test': {

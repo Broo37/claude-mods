@@ -192,6 +192,46 @@ test('pick sets the clip and turns the moment on', async () => {
   expect(w.asked[0]).toEqual(['akh.mp3', 'bruh.mp3', 'hutao-yahoo.mp3'])
 })
 
+test('pick keeps a change made to the file while the question was open', async () => {
+  const w = fake()
+  w.files.set(P.sounds, showSounds({ ...defaults(), folder: CLIPS }))
+  const io: Io = {
+    ...w.io,
+    ask: async () => {
+      // the window turns "question" on and the master switch off meanwhile
+      const now = parseSounds(w.files.get(P.sounds) ?? null).sounds
+      w.files.set(P.sounds, showSounds({ ...withEvent(now, 'question', { on: true, clip: 'akh.mp3' }), enabled: false }))
+      return 'bruh.mp3'
+    },
+  }
+  expect(await runSound(io, P, 'pick finished')).toBe('"Turn finished" now plays bruh.mp3.')
+  const s = soundsIn(w.files)
+  expect(s.events.finished).toEqual({ on: true, clip: 'bruh.mp3' })
+  expect(s.events.question).toEqual({ on: true, clip: 'akh.mp3' })
+  expect(s.enabled).toBe(false)
+})
+
+test('on, off and set each apply their one edit to the file as it is when saving', async () => {
+  for (const args of ['on idle', 'off idle', 'set idle akh.mp3']) {
+    const w = fake()
+    w.files.set(P.sounds, showSounds({ ...defaults(), folder: CLIPS }))
+    let reads = 0
+    const io: Io = {
+      ...w.io,
+      read: async path => {
+        // after the first read, another writer turns "question" on
+        if (path === P.sounds && ++reads === 2) {
+          const now = parseSounds(w.files.get(P.sounds) ?? null).sounds
+          w.files.set(P.sounds, showSounds(withEvent(now, 'question', { on: true })))
+        }
+        return w.files.get(path) ?? null
+      },
+    }
+    await runSound(io, P, args)
+    expect(soundsIn(w.files).events.question?.on).toBe(true)
+  }
+})
+
 test('set checks the clip exists', async () => {
   const w = fake()
   w.files.set(P.sounds, showSounds({ ...defaults(), folder: CLIPS }))

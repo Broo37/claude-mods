@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
@@ -55,12 +56,30 @@ async function viewOf(p: HooksPaths, text: string | null): Promise<View> {
 
 export const readView = async (p: HooksPaths): Promise<View> => viewOf(p, await readText(p.sounds))
 
-async function writeWhole(path: string, text: string) {
+// Windows refuses a rename onto a file someone else is reading or replacing
+// at that instant (EPERM, EBUSY, EACCES); it clears within a few ms.
+async function renameRetrying(from: string, to: string) {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await rename(from, to)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (tries >= 10 || !['EPERM', 'EBUSY', 'EACCES'].includes(code ?? '')) throw error
+      await new Promise(r => setTimeout(r, 10 * (tries + 1)))
+    }
+  }
+}
+
+// Every write has its own temp name, so two saves at once never share one.
+let writes = 0
+
+export async function writeWhole(path: string, text: string) {
   await mkdir(dirname(path), { recursive: true })
-  const temp = `${path}.tmp-${process.pid}`
+  writes += 1
+  const temp = `${path}.tmp-${process.pid}-${writes}-${randomBytes(4).toString('hex')}`
   try {
     await writeFile(temp, text, 'utf8')
-    await rename(temp, path)
+    await renameRetrying(temp, path)
   } finally {
     await rm(temp, { force: true })
   }
@@ -91,8 +110,19 @@ export function changed(s: Sounds, c: Change, now: number): Sounds | null {
   return null
 }
 
+// This process's changes go one at a time, so two quick clicks each read the
+// file the other wrote and neither edit is lost.
+let queue: Promise<unknown> = Promise.resolve()
+const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+  const done = queue.then(work, work)
+  queue = done.catch(() => undefined)
+  return done
+}
+
 // A bad file is never written over: the window shows it and offers Reset.
-export async function applyChange(p: HooksPaths, c: Change, now: number): Promise<View> {
+export const applyChange = (p: HooksPaths, c: Change, now: number): Promise<View> => inTurn(() => applyOne(p, c, now))
+
+async function applyOne(p: HooksPaths, c: Change, now: number): Promise<View> {
   const text = await readText(p.sounds)
   const { sounds, isBad } = parseSounds(text)
   if (isBad) return viewOf(p, text)
@@ -105,7 +135,9 @@ export async function applyChange(p: HooksPaths, c: Change, now: number): Promis
 
 // As the mod does: the unreadable text is kept as sounds.json.bad, then the
 // defaults go in. A file that reads fine is left alone.
-export async function resetBad(p: HooksPaths): Promise<View> {
+export const resetBad = (p: HooksPaths): Promise<View> => inTurn(() => resetOne(p))
+
+async function resetOne(p: HooksPaths): Promise<View> {
   const text = await readText(p.sounds)
   if (text === null || !parseSounds(text).isBad) return viewOf(p, text)
   await writeWhole(`${p.sounds}.bad`, text)

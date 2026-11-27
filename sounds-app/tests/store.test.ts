@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { defaults, parseSounds, showSounds, withEvent } from '../../sounds/hooks/settings-file'
-import { applyChange, pathsFor, readView, removeMuteFile, resetBad } from '../src/store'
+import { applyChange, pathsFor, readView, removeMuteFile, resetBad, writeWhole } from '../src/store'
 import type { HooksPaths } from '../src/store'
 
 const NOW = new Date(2026, 10, 27, 14, 0).getTime()
@@ -169,4 +169,33 @@ test('no temp file is left behind', async () => {
   await resetBad(p)
   const names = await readdir(join(home, '.claude', 'hooks'))
   expect(names.sort()).toEqual(['sounds.json', 'sounds.json.bad'])
+})
+
+test('two saves at once each use their own temp file, and both land', async () => {
+  await writeFile(p.sounds, showSounds(withFolder()))
+  const results = await Promise.allSettled(
+    Array.from({ length: 8 }, (_, i) => applyChange(p, { kind: 'event', key: i % 2 ? 'finished' : 'question', on: true }, NOW)),
+  )
+  expect(results.filter(r => r.status === 'rejected')).toEqual([])
+  const s = parseSounds(await textOf(p.sounds)).sounds
+  expect(s.events.finished?.on).toBe(true)
+  expect(s.events.question?.on).toBe(true)
+  const names = await readdir(join(home, '.claude', 'hooks'))
+  expect(names).toEqual(['sounds.json'])
+})
+
+test('a rename that fails removes its temp file', async () => {
+  // sounds.json is a folder with a file in it: the rename over it fails.
+  await mkdir(p.sounds)
+  await writeFile(join(p.sounds, 'keep'), 'x')
+  await expect(writeWhole(p.sounds, 'text')).rejects.toThrow()
+  const names = await readdir(join(home, '.claude', 'hooks'))
+  expect(names).toEqual(['sounds.json'])
+})
+
+test('writes from outside the queue at once each land, with no temp left', async () => {
+  const texts = Array.from({ length: 12 }, (_, i) => `text ${i}`)
+  await Promise.all(texts.map(t => writeWhole(p.sounds, t)))
+  expect(texts).toContain(await textOf(p.sounds))
+  expect(await readdir(join(home, '.claude', 'hooks'))).toEqual(['sounds.json'])
 })
