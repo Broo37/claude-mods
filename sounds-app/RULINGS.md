@@ -34,3 +34,4 @@ tools left a gap.
 ## Mod settings tab
 
 - Ruling: the catalog skips a `userConfig` entry whose type is not `boolean`, `string` or `number` (Claude Code also knows `directory` and `file`), and a mod left with no option is left out like one without `userConfig` — the spec names a control only for those three types; none of our mods uses another — cost if wrong: such an option would not show until a control is added for it.
+- Ruling: a staging file that can't be read right now (EBUSY/EPERM) makes the staging call throw rather than read as empty — taking it for empty would let the next stage write over what the user staged — cost if wrong: an edit fails with an error until the file is free.

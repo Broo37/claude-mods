@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { isObject, parseJson } from './json'
+
 // The mods of this repo whose options the Mod settings tab can set: every
 // plugin of .claude-plugin/marketplace.json whose plugin.json declares
 // userConfig, read fresh each time so a new mod shows without app changes.
@@ -22,11 +24,9 @@ export type ModSpec = { name: string; folder: string; options: Record<string, Op
 const LEFT_OUT = new Set(['sounds'])
 const TYPES = new Set(['boolean', 'string', 'number'])
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-
 async function jsonAt(path: string): Promise<unknown> {
   try {
-    return JSON.parse((await readFile(path, 'utf8')).replace(/^﻿/, ''))
+    return parseJson(await readFile(path, 'utf8'))
   } catch {
     return undefined
   }
