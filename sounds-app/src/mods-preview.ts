@@ -140,49 +140,84 @@ export function previewLoop(isShown: () => boolean) {
 export type PreviewLoop = ReturnType<typeof previewLoop>
 
 /**
- * A pop-up over the tab (the review panel's look): built by `fill` when it
- * opens, emptied by `empty` when it closes. Esc, Close or a click outside it
- * closes it, and the button that opened it gets the focus back.
+ * A pop-up over the tab (the review panel's look): a native modal <dialog>, so
+ * the focus stays in it and the page behind is inert while it is open. Built by
+ * `fill` when it opens (which may name the control to focus; Close otherwise)
+ * and emptied by `empty` when it closes. Opening an open one does nothing, so
+ * its pictures join the loop once. Esc, Close or a press outside it closes it,
+ * and the button that opened it gets the focus back.
  */
-function popup(mod: string, opener: HTMLButtonElement, title: string, note: string, cls: string, fill: (body: HTMLElement) => HTMLElement | null, empty: (body: HTMLElement) => void) {
+function popup(
+  mod: string,
+  opener: HTMLButtonElement,
+  title: string,
+  note: string,
+  cls: string,
+  fill: (body: HTMLElement) => HTMLElement | null,
+  empty: (body: HTMLElement) => void,
+) {
   const body = el('div', 'popup-body')
   const close = el('button', '', 'Close')
   close.type = 'button'
   const heading = el('h1', '', title)
   heading.id = `${cls}-title-${mod}`
-  const dialog = el('div', `review ${cls}`, heading, el('p', 'review-note', note), body, el('div', 'review-actions', close))
-  dialog.setAttribute('role', 'dialog')
-  dialog.setAttribute('aria-modal', 'true')
+  const dialog = el('dialog', `review popup ${cls}`, heading, el('p', 'review-note', note), body, el('div', 'review-actions', close))
   dialog.setAttribute('aria-labelledby', heading.id)
-  const panel = el('div', 'overlay', dialog)
-  panel.hidden = true
+  let isFilled = false
 
-  function hide() {
-    if (panel.hidden) return
+  function clear() {
+    if (!isFilled) return
+    isFilled = false
     empty(body)
     body.replaceChildren()
-    panel.hidden = true
-    opener.focus()
+  }
+
+  function hide() {
+    if (!dialog.open) return
+    clear()
+    dialog.close()
+    if (opener.isConnected) opener.focus()
   }
 
   function show() {
-    panel.hidden = false
+    if (dialog.open || !dialog.isConnected) return
+    dialog.showModal()
+    isFilled = true
+    const first = fill(body)
     // Without scrolling: a tall picture opens at its top, not at the button below it.
-    ;(fill(body) ?? close).focus({ preventScroll: true })
+    ;(first !== null && !(first instanceof HTMLButtonElement && first.disabled) ? first : close).focus({ preventScroll: true })
   }
 
-  opener.addEventListener('click', show)
+  // Opened on the press, as the gallery's tiles pick: the press can blur a
+  // field whose edit stages and redraws the tab before the button comes up, and
+  // a click on a button the redraw replaced never fires. A click from the
+  // keyboard (Enter, Space; detail 0) opens as before.
+  opener.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return
+    // The press would focus the opener, behind the dialog it just opened.
+    e.preventDefault()
+    show()
+  })
+  opener.addEventListener('click', e => {
+    if (e.detail === 0) show()
+  })
   close.addEventListener('click', hide)
-  panel.addEventListener('pointerdown', e => {
-    if (e.target === panel) hide()
+  // A press on the backdrop lands on the dialog itself, outside its box.
+  dialog.addEventListener('pointerdown', e => {
+    if (e.target !== dialog) return
+    const box = dialog.getBoundingClientRect()
+    if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) hide()
   })
-  panel.addEventListener('keydown', e => {
-    if (e.key === 'Escape') {
-      e.stopPropagation()
-      hide()
-    }
+  // Esc: closed our way (the opener gets the focus back).
+  dialog.addEventListener('cancel', e => {
+    e.preventDefault()
+    hide()
   })
-  return { panel, hide }
+  // Closed any other way: its pictures still leave the loop.
+  dialog.addEventListener('close', () => {
+    if (!dialog.open) clear()
+  })
+  return { panel: dialog, show, hide, isOpen: () => dialog.open }
 }
 
 /**

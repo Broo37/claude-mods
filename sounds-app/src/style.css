@@ -356,7 +356,10 @@ select:focus-visible, input.text:focus-visible, input.number:focus-visible { out
 .look.chosen .look-name::before { content: "✓ "; color: var(--accent); }
 .look:hover:not(:disabled) { border-color: var(--accent); }
 .preview-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.looks { width: min(900px, 100%); }
+/* A preview's pop-up is a native modal <dialog>: the browser keeps the focus in it. */
+dialog.popup { color: var(--text); margin: auto; max-height: calc(100% - 60px); }
+dialog.popup::backdrop { background: rgb(0 0 0 / 0.45); }
+.looks { width: min(900px, calc(100% - 60px)); }
 .looks .gallery { margin-top: 4px; }
 /* Rows of cells: at 15px a Maple Mono NF cell (the user's font, advance 0.6 em)
    is a whole 9px wide, and a row is as tall as its full block (1.32 em), so
@@ -366,5 +369,5 @@ select:focus-visible, input.text:focus-visible, input.number:focus-visible { out
 .term-row { min-height: 1.32em; overflow: hidden; text-overflow: ellipsis; }
 .term-line.big { margin-top: 0; overflow-x: auto; }
 .term-line.big .term-row { overflow: visible; }
-.bigger { width: min(1100px, 100%); }
+.bigger { width: min(1100px, calc(100% - 60px)); }
 .preview-note:empty { display: none; }
