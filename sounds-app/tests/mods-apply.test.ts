@@ -430,3 +430,21 @@ test('Personal and Team pointing at the same settings file: both refused, nothin
   expect(await readFile(team, 'utf8')).toBe(before)
   expect(await backupsIn(team)).toEqual([])
 })
+
+test('a staged option no longer in the catalog: refused, and neither its current nor its staged value is returned', async () => {
+  const withSecret = rich()
+  ;(withSecret.pluginConfigs['deck@claude-mods'].options as Record<string, unknown>).token = 'hunter2-now'
+  await writeFile(team, jsonText(withSecret))
+  // Staged while "token" was an option; now it is sensitive, so not in the catalog.
+  await stage(staging, 'team', 'deck@claude-mods', 'token', 'hunter2-new', undefined)
+  await stage(staging, 'team', 'gone-mod@claude-mods', 'on', 'gone-value', undefined)
+  const r = await review(accounts, catalog, await readStaging(staging))
+  expect(r.rows).toEqual([
+    { account: 'team', mod: 'deck', option: 'token', from: undefined, to: undefined, isGone: true },
+    { account: 'team', mod: 'gone-mod@claude-mods', option: 'on', from: undefined, to: undefined, isGone: true },
+  ])
+  expect(r.problems.map(p => p.account)).toEqual(['team'])
+  expect(JSON.stringify(r)).not.toContain('hunter2')
+  expect(JSON.stringify(r)).not.toContain('gone-value')
+  expect(r.snapshot).toEqual({})
+})

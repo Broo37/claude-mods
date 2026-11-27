@@ -22,7 +22,11 @@ import type { Staged } from './staging'
 // fresh copy (backup included). The old text goes to a timestamped backup
 // (newest 5 kept); the new text keeps the file's line endings and BOM.
 
-export type ChangeRow = { account: AccountId; mod: string; option: string; from: unknown; to: unknown }
+/**
+ * One staged change. `isGone`: the option is no longer in the catalog (removed,
+ * or now sensitive); its values are then neither read nor shown.
+ */
+export type ChangeRow = { account: AccountId; mod: string; option: string; from: unknown; to: unknown; isGone?: boolean }
 export type Problem = { account: AccountId; reason: string }
 /**
  * What a review said would be written: only the accounts whose checks passed,
@@ -255,7 +259,9 @@ export async function review(accounts: Account[], catalog: ModSpec[], staged: St
     }
     const problem = shared.has(account.id) ? SAME_FILE : planFor(raw, entries).problem
     for (const e of entries) {
-      rows.push({ account: account.id, mod: e.mod?.name ?? e.key, option: e.option, from: currentValue(settings, e.key, e.option, e.spec), to: e.value })
+      const mod = e.mod?.name ?? e.key
+      if (e.spec === undefined) rows.push({ account: account.id, mod, option: e.option, from: undefined, to: undefined, isGone: true })
+      else rows.push({ account: account.id, mod, option: e.option, from: currentValue(settings, e.key, e.option, e.spec), to: e.value })
     }
     if (problem !== undefined) problems.push({ account: account.id, reason: problem })
     else snapshot[account.id] = structuredClone(staged[account.id])

@@ -24,7 +24,10 @@ export type ModsView = {
   current: PerMod<Record<string, unknown>>
   loaded: PerMod<boolean>
   keys: PerMod<string>
+  /** Staged values of options still in the catalog. */
   staged: Staged
+  /** Staged options no longer in the catalog (removed, or now sensitive): names only, never values. */
+  stale: { account: AccountId; mod: string; option: string }[]
 }
 
 export type ApplyResult = { applied: AccountId[]; problems: Problem[] }
@@ -75,7 +78,20 @@ export function modsService(home: string, repoRoot: string): ModsService {
         current[account.id][mod.name] = Object.fromEntries(Object.entries(mod.options).map(([o, spec]) => [o, currentValue(settings, key, o, spec)]))
       }
     }
-    return { accounts: shown, catalog, current, loaded, keys, staged: await readStaging(stagingPath) }
+    // Only what the catalog still offers goes to the window, values and all.
+    const all = await readStaging(stagingPath)
+    const staged: Staged = { personal: {}, team: {} }
+    const stale: ModsView['stale'] = []
+    for (const account of accounts) {
+      for (const [key, options] of Object.entries(all[account.id])) {
+        const mod = catalog.find(m => account.keyOf(m.name) === key)
+        for (const [option, value] of Object.entries(options)) {
+          if (mod?.options[option] === undefined) stale.push({ account: account.id, mod: mod?.name ?? key, option })
+          else (staged[account.id][key] ??= {})[option] = value
+        }
+      }
+    }
+    return { accounts: shown, catalog, current, loaded, keys, staged, stale }
   }
 
   return {

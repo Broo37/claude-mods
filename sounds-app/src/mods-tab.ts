@@ -47,8 +47,10 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
   // What the open review would write; Apply sends exactly this back.
   let reviewed: Snapshot | null = null
 
-  const stagedCount = (v: ModsView) =>
-    (['personal', 'team'] as const).reduce((n, id) => n + Object.values(v.staged[id]).reduce((m, o) => m + Object.keys(o).length, 0), 0)
+  // Staged options no longer offered count too, so Review can show and refuse them.
+  const countFor = (v: ModsView, id: AccountId) =>
+    Object.values(v.staged[id]).reduce((m, o) => m + Object.keys(o).length, 0) + v.stale.filter(s => s.account === id).length
+  const stagedCount = (v: ModsView) => countFor(v, 'personal') + countFor(v, 'team')
 
   function take(v: ModsView) {
     view = v
@@ -145,7 +147,7 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
       const isHere = b.dataset.account === account
       b.classList.toggle('selected', isHere)
       b.setAttribute('aria-checked', String(isHere))
-      const n = Object.values(v.staged[b.dataset.account as AccountId]).reduce((m, o) => m + Object.keys(o).length, 0)
+      const n = countFor(v, b.dataset.account as AccountId)
       b.textContent = `${v.accounts.find(a => a.id === b.dataset.account)?.label ?? b.dataset.account}${n > 0 ? ` (${n})` : ''}`
     }
     path.textContent = here.settingsPath
@@ -182,8 +184,8 @@ export function modsTab(api: ModsApi, onCount: (n: number) => void) {
             el('td', {}, labelOf(row.account)),
             el('td', {}, row.mod),
             el('td', {}, spec?.title || row.option),
-            el('td', { class: 'from' }, shown(row.from)),
-            el('td', { class: 'to' }, `→ ${shown(row.to)}`),
+            el('td', { class: 'from' }, row.isGone ? 'no longer an option' : shown(row.from)),
+            el('td', { class: 'to' }, row.isGone ? '' : `→ ${shown(row.to)}`),
           )
         }),
       ),

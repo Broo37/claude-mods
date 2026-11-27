@@ -114,3 +114,22 @@ test('apply refuses a snapshot that is not one (from the window): nothing writte
   }
   expect(await readFile(join(home, '.claude', 'settings.json'), 'utf8')).toBe(before)
 })
+
+test('a staged option that is now sensitive: its value never reaches the window', async () => {
+  await writeFile(
+    join(repo, 'deck', '.claude-plugin', 'plugin.json'),
+    jsonText({ name: 'deck', userConfig: { motion: { type: 'boolean', title: 'Motion', description: '', default: true }, token: { type: 'string', title: 'Token', description: '', default: '', sensitive: true } } }),
+  )
+  await writeFile(join(home, '.claude', 'settings.json'), jsonText({ enabledPlugins: { 'deck@claude-mods': true }, pluginConfigs: { 'deck@claude-mods': { options: { token: 'secret-now' } } } }))
+  await mkdir(join(home, '.claude', 'mods-app'), { recursive: true })
+  await writeFile(mods.stagingPath, jsonText({ personal: {}, team: { 'deck@claude-mods': { token: 'secret-staged', motion: false } } }))
+  const v = await mods.view()
+  expect(JSON.stringify(v)).not.toContain('secret')
+  expect(v.staged.team).toEqual({ 'deck@claude-mods': { motion: false } })
+  expect(v.stale).toEqual([{ account: 'team', mod: 'deck', option: 'token' }])
+  const r = await mods.review()
+  expect(JSON.stringify(r)).not.toContain('secret')
+  expect(r.problems.map(p => p.account)).toEqual(['team'])
+  // Discard still clears it.
+  expect((await mods.discard('team')).stale).toEqual([])
+})
