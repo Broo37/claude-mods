@@ -75,6 +75,15 @@ test('/sound mute turns the master row off, /sound unmute on', async ($, on) => 
   expect(w.sets).toEqual([false, true])
 })
 
+test('/sound app touches neither a bad sounds.json nor the master row', async ($, on) => {
+  const w = world(on, true)
+  w.files.set(SOUNDS, '{ not json')
+  await run($ as never, 'app')
+  expect(w.files.get(SOUNDS)).toBe('{ not json')
+  expect(w.files.has(`${SOUNDS}.bad`)).toBe(false)
+  expect(w.sets).toEqual([])
+})
+
 test('the master row writes the file', async ($, on) => {
   const w = world(on, true)
   await $.session.start(START)

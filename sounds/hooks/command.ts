@@ -23,9 +23,20 @@ export type Io = {
    * it): the command that does it instead, to tell the user.
    */
   syncHint?: string
+  /** Opens the sounds window (sounds-app); what to tell the user. */
+  openApp?(): Promise<string>
 }
 
-export type Paths = { hooksDir: string; player: string; sounds: string; muted: string; settings: string; backup: string }
+export type Paths = {
+  hooksDir: string
+  player: string
+  sounds: string
+  muted: string
+  settings: string
+  backup: string
+  /** Written by `bun run build` in sounds-app: that folder's absolute path. */
+  appPath: string
+}
 
 export function pathsOf(home: string, configDir: string): Paths {
   const hooksDir = `${home}\\.claude\\hooks`
@@ -35,9 +46,69 @@ export function pathsOf(home: string, configDir: string): Paths {
     player: `${hooksDir}\\play-sound.ps1`,
     sounds: `${hooksDir}\\sounds.json`,
     muted: `${hooksDir}\\sounds.muted`,
+    appPath: `${hooksDir}\\sounds-app.path`,
     settings,
     backup: `${settings}.sounds-backup`,
   }
+}
+
+// The sounds window lives beside the plugin folder, in sounds-app, when the
+// mod runs from its claude-mods checkout.
+export function appDirOf(pluginRoot: string): string {
+  const root = pluginRoot.replace(/\//g, '\\').replace(/\\+$/, '')
+  return `${root.slice(0, root.lastIndexOf('\\'))}\\sounds-app`
+}
+
+const psQuoted = (text: string) => `'${text.replace(/'/g, "''")}'`
+
+const electronIn = (dir: string) => `${dir}\\node_modules\\electron\\dist\\electron.exe`
+
+const installIn = (dir: string) => `The app isn't installed yet. Run once:\ncd "${dir}"; bun install; bun run build`
+
+const INSTALL_ANYWHERE =
+  "The app isn't installed yet. Run once, inside claude-mods\\sounds-app of your claude-mods checkout:\nbun install; bun run build"
+
+// Opens the window when it is installed and built, detached so it outlives
+// the command; otherwise says the commands that set it up. A mod installed
+// from a marketplace runs from a versioned cache with no sounds-app beside
+// it, so the folder that `bun run build` named in `pathFile`
+// (sounds-app.path) is tried second. Start-Process, not `cmd /c start`: a
+// process started by cmd inherits the command's output pipes, and the engine
+// would wait on them until its timeout.
+export async function openSoundsApp(
+  exists: (path: string) => Promise<boolean>,
+  run: (argv: readonly string[]) => Promise<void>,
+  pluginRoot: string,
+  read: (path: string) => Promise<string | null>,
+  pathFile: string,
+): Promise<string> {
+  const sibling = appDirOf(pluginRoot)
+  const named = ((await read(pathFile).catch(() => null)) ?? '').trim().replace(/\//g, '\\').replace(/\\+$/, '')
+  const isBuilt = async (dir: string) => (await exists(electronIn(dir))) && (await exists(`${dir}\\dist\\main.js`))
+  let dir: string | null = null
+  for (const candidate of [sibling, named]) {
+    if (candidate !== '' && (await isBuilt(candidate))) {
+      dir = candidate
+      break
+    }
+  }
+  if (dir === null) {
+    if (named !== '') return installIn(named)
+    return (await exists(`${sibling}\\package.json`)) ? installIn(sibling) : INSTALL_ANYWHERE
+  }
+  const electron = electronIn(dir)
+  try {
+    await run([
+      'powershell.exe',
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `Start-Process -FilePath ${psQuoted(electron)} -ArgumentList ${psQuoted(`"${dir}"`)}`,
+    ])
+  } catch (error) {
+    return `The sounds app could not start: ${error instanceof Error ? error.message : String(error)}`
+  }
+  return 'Opening the sounds app.'
 }
 
 const MORE = 'More clips'
@@ -74,6 +145,15 @@ async function loadWhole(io: Io, p: Paths): Promise<{ sounds: Sounds; isBad: boo
 }
 
 const saveSounds = (io: Io, p: Paths, s: Sounds) => io.write(p.sounds, showSounds(s))
+
+// The file is shared with the window and other sessions, and a command may
+// wait on a question: each change reads the file again right before saving and
+// applies its one edit to that copy, so an edit made meanwhile is kept.
+async function update(io: Io, p: Paths, edit: (s: Sounds) => Sounds): Promise<Sounds> {
+  const next = edit(await loadSounds(io, p))
+  await saveSounds(io, p, next)
+  return next
+}
 
 // Whether this account's settings.json still has sound lines, which would
 // play a second time beside the mod. Settings that can't be read count as
@@ -170,7 +250,7 @@ const clipsIn = async (io: Io, folder: string) =>
 const noMoment = (key: string) => `No moment called "${key}". /sound list shows them all.`
 
 const USAGE =
-  '/sound · /sound list · /sound mute [30m|1h] · /sound unmute · /sound on|off <moment> · /sound pick <moment> · /sound set <moment> <clip> · /sound test <moment>'
+  '/sound · /sound list · /sound mute [30m|1h] · /sound unmute · /sound on|off <moment> · /sound pick <moment> · /sound set <moment> <clip> · /sound test <moment> · /sound app'
 
 async function status(io: Io, p: Paths, s: Sounds): Promise<string> {
   const now = io.now()
@@ -204,14 +284,14 @@ const listOf = (s: Sounds) =>
     return `${one.on ? '●' : '○'} ${e.key} · ${e.label} · ${one.clip === '' ? 'no clip' : one.clip}${e.busy ? ' · busy' : ''}`
   }).join('\n')
 
-async function change(io: Io, p: Paths, s: Sounds, e: SoundEvent, edit: { on?: boolean; clip?: string }): Promise<Sounds> {
-  const next = withEvent(s, e.key, edit)
-  await saveSounds(io, p, next)
-  return next
-}
+const change = (io: Io, p: Paths, e: SoundEvent, edit: { on?: boolean; clip?: string }): Promise<Sounds> =>
+  update(io, p, s => withEvent(s, e.key, edit))
 
 export async function runSound(io: Io, p: Paths, args: string): Promise<string> {
   const [verb = '', key = '', ...rest] = args.trim().split(/\s+/).filter(w => w !== '')
+  // The window reads the file itself and offers Reset on a bad one: opening
+  // it must not run the repairing load, which would set a bad file aside.
+  if (verb.toLowerCase() === 'app') return io.openApp === undefined ? 'The sounds app opens from Claude Code only.' : io.openApp()
   let s = await loadSounds(io, p)
 
   switch (verb.toLowerCase()) {
@@ -221,17 +301,17 @@ export async function runSound(io: Io, p: Paths, args: string): Promise<string> 
       return listOf(s)
     case 'mute': {
       if (key === '') {
-        await saveSounds(io, p, { ...s, enabled: false })
+        await update(io, p, s => ({ ...s, enabled: false }))
         return 'Sounds are off. /sound unmute turns them back on.'
       }
       const ms = parseDuration(key)
       if (ms === null) return 'Say /sound mute, or /sound mute 30m, 1h or 2h30m.'
       const until = io.now() + ms
-      await saveSounds(io, p, { ...s, mutedUntil: until })
+      await update(io, p, s => ({ ...s, mutedUntil: until }))
       return `Muted until ${hhmm(until)}.`
     }
     case 'unmute':
-      await saveSounds(io, p, { ...s, enabled: true, mutedUntil: null })
+      await update(io, p, s => ({ ...s, enabled: true, mutedUntil: null }))
       if (await io.exists(p.muted)) await io.remove(p.muted)
       return 'Sounds are back on.'
   }
@@ -242,24 +322,24 @@ export async function runSound(io: Io, p: Paths, args: string): Promise<string> 
 
   switch (verb.toLowerCase()) {
     case 'on':
-      s = await change(io, p, s, e, { on: true })
+      s = await change(io, p, e, { on: true })
       return settingOf(s, e.key).clip === '' ? `${label} is on, but has no clip yet: /sound pick ${e.key}` : `${label} is on.`
     case 'off':
-      await change(io, p, s, e, { on: false })
+      await change(io, p, e, { on: false })
       return `${label} is off.`
     case 'pick': {
       const clips = await clipsIn(io, s.folder)
       if (clips.length === 0) return `No mp3 files in ${s.folder}.`
       const clip = await pickClip(io.ask, e.label, clips)
       if (clip === null) return 'Nothing picked.'
-      await change(io, p, s, e, { on: true, clip })
+      await change(io, p, e, { on: true, clip })
       return `${label} now plays ${clip}.`
     }
     case 'set': {
       const clip = rest.join(' ')
       const clips = await clipsIn(io, s.folder)
       if (!clips.includes(clip)) return `No clip called ${clip} in ${s.folder}.`
-      await change(io, p, s, e, { on: true, clip })
+      await change(io, p, e, { on: true, clip })
       return `${label} now plays ${clip}.`
     }
     case 'test': {

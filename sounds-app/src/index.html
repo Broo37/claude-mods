@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; media-src clip:; img-src 'self' data:"
+    />
+    <meta name="color-scheme" content="light dark" />
+    <title>Sounds</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <label class="switch big" title="Every sound on or off (enabled in sounds.json)">
+        <input type="checkbox" id="master" />
+        <span class="track"><span class="knob"></span></span>
+        <span class="switch-text">Sounds</span>
+      </label>
+      <span id="status" class="status"></span>
+      <div class="mute" role="group" aria-label="Mute">
+        <span class="mute-label">Mute for</span>
+        <button data-mute="30m">30m</button>
+        <button data-mute="1h">1h</button>
+        <button data-mute="2h">2h</button>
+        <button data-mute="">until I unmute</button>
+        <button id="unmute" class="primary">Unmute</button>
+      </div>
+    </header>
+
+    <div id="bad" class="banner danger" hidden>
+      <span><b>sounds.json can't be read</b>, so editing is off. Reset keeps the text as <code>sounds.json.bad</code>, then starts with every sound off.</span>
+      <button id="reset" class="danger-button">Reset</button>
+    </div>
+    <div id="unreadable" class="banner warn" role="status" hidden>
+      <span>sounds.json can't be read right now; retrying</span>
+    </div>
+    <div id="mutefile" class="banner warn" hidden>
+      <span>The mute file <code>sounds.muted</code> is there: no sound plays while it is, whatever is set below.</span>
+      <button id="remove-mutefile">Remove it</button>
+    </div>
+
+    <main>
+      <nav id="moments" class="moments" aria-label="Moments"></nav>
+      <section id="detail" class="detail" aria-live="polite"></section>
+    </main>
+    <script src="renderer.js"></script>
+  </body>
+</html>

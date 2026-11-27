@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { pathsOf, pickClip, runSound, startUp } from '../hooks/command'
+import { appDirOf, openSoundsApp, pathsOf, pickClip, runSound, startUp } from '../hooks/command'
 import type { Io } from '../hooks/command'
 import { parseSounds, showSounds, defaults, withEvent } from '../hooks/settings-file'
 
@@ -192,6 +192,46 @@ test('pick sets the clip and turns the moment on', async () => {
   expect(w.asked[0]).toEqual(['akh.mp3', 'bruh.mp3', 'hutao-yahoo.mp3'])
 })
 
+test('pick keeps a change made to the file while the question was open', async () => {
+  const w = fake()
+  w.files.set(P.sounds, showSounds({ ...defaults(), folder: CLIPS }))
+  const io: Io = {
+    ...w.io,
+    ask: async () => {
+      // the window turns "question" on and the master switch off meanwhile
+      const now = parseSounds(w.files.get(P.sounds) ?? null).sounds
+      w.files.set(P.sounds, showSounds({ ...withEvent(now, 'question', { on: true, clip: 'akh.mp3' }), enabled: false }))
+      return 'bruh.mp3'
+    },
+  }
+  expect(await runSound(io, P, 'pick finished')).toBe('"Turn finished" now plays bruh.mp3.')
+  const s = soundsIn(w.files)
+  expect(s.events.finished).toEqual({ on: true, clip: 'bruh.mp3' })
+  expect(s.events.question).toEqual({ on: true, clip: 'akh.mp3' })
+  expect(s.enabled).toBe(false)
+})
+
+test('on, off and set each apply their one edit to the file as it is when saving', async () => {
+  for (const args of ['on idle', 'off idle', 'set idle akh.mp3']) {
+    const w = fake()
+    w.files.set(P.sounds, showSounds({ ...defaults(), folder: CLIPS }))
+    let reads = 0
+    const io: Io = {
+      ...w.io,
+      read: async path => {
+        // after the first read, another writer turns "question" on
+        if (path === P.sounds && ++reads === 2) {
+          const now = parseSounds(w.files.get(P.sounds) ?? null).sounds
+          w.files.set(P.sounds, showSounds(withEvent(now, 'question', { on: true })))
+        }
+        return w.files.get(path) ?? null
+      },
+    }
+    await runSound(io, P, args)
+    expect(soundsIn(w.files).events.question?.on).toBe(true)
+  }
+})
+
 test('set checks the clip exists', async () => {
   const w = fake()
   w.files.set(P.sounds, showSounds({ ...defaults(), folder: CLIPS }))
@@ -233,4 +273,131 @@ test('list shows all 31 moments', async () => {
   expect(rows).toHaveLength(31)
   expect(rows[0]).toBe('○ question · Claude asks you a question · no clip')
   expect(rows[30]).toBe('○ message-shown · A message is shown · no clip · busy')
+})
+
+test('/sound app says what opening the window said', async () => {
+  const w = fake()
+  let opened = 0
+  const io: Io = {
+    ...w.io,
+    openApp: async () => {
+      opened += 1
+      return 'Opening the sounds app.'
+    },
+  }
+  expect(await runSound(io, P, 'app')).toBe('Opening the sounds app.')
+  expect(opened).toBe(1)
+})
+
+test('/sound app leaves a bad sounds.json exactly as it is, with no .bad', async () => {
+  const w = fake()
+  w.files.set(P.sounds, '{ not json')
+  const io: Io = { ...w.io, openApp: async () => 'Opening the sounds app.' }
+  expect(await runSound(io, P, 'app')).toBe('Opening the sounds app.')
+  expect(w.files.get(P.sounds)).toBe('{ not json')
+  expect(w.files.has(`${P.sounds}.bad`)).toBe(false)
+})
+
+test('/sound app without a way to open it says so', async () => {
+  const w = fake()
+  expect(await runSound(w.io, P, 'app')).toBe('The sounds app opens from Claude Code only.')
+})
+
+const ROOT = 'D:/mods/claude-mods/sounds'
+const APP = 'D:\\mods\\claude-mods\\sounds-app'
+
+test('the app sits beside the plugin folder', () => {
+  expect(appDirOf(ROOT)).toBe(APP)
+  expect(appDirOf('D:\\mods\\claude-mods\\sounds\\')).toBe(APP)
+})
+
+const PATH_FILE = `${P.hooksDir}\\sounds-app.path`
+const REPO = 'D:\\src\\claude-mods\\sounds-app'
+const CACHE_ROOT = 'C:\\Users\\admin\\.claude\\plugins\\cache\\claude-mods\\sounds\\0.3.0'
+const built = (dir: string) => [`${dir}\\node_modules\\electron\\dist\\electron.exe`, `${dir}\\dist\\main.js`]
+const startOf = (dir: string) => [
+  'powershell.exe',
+  '-NoProfile',
+  '-NonInteractive',
+  '-Command',
+  `Start-Process -FilePath '${dir}\\node_modules\\electron\\dist\\electron.exe' -ArgumentList '"${dir}"'`,
+]
+
+// The world openSoundsApp sees: the files there are, and the path file's text.
+const opener = (present: string[], pathText: string | null = null) => {
+  const started: string[][] = []
+  const open = (root: string) =>
+    openSoundsApp(
+      async path => present.includes(path),
+      async argv => void started.push([...argv]),
+      root,
+      async path => (path === PATH_FILE ? pathText : null),
+      PATH_FILE,
+    )
+  return { open, started }
+}
+
+test('the app found beside the plugin folder starts first', async () => {
+  const o = opener([...built(APP), ...built(REPO)], REPO)
+  expect(await o.open(ROOT)).toBe('Opening the sounds app.')
+  expect(o.started).toEqual([startOf(APP)])
+})
+
+test('a plugin run from the marketplace cache finds the app through sounds-app.path', async () => {
+  for (const text of [REPO, `${REPO}\r\n`, `  ${REPO}  \n`]) {
+    const o = opener(built(REPO), text)
+    expect(await o.open(CACHE_ROOT)).toBe('Opening the sounds app.')
+    expect(o.started).toEqual([startOf(REPO)])
+  }
+})
+
+test('neither built: the install text names the folder from sounds-app.path', async () => {
+  for (const present of [[], [built(REPO)[0]!], [built(REPO)[1]!]]) {
+    const o = opener(present, REPO)
+    expect(await o.open(CACHE_ROOT)).toBe(`The app isn't installed yet. Run once:\ncd "${REPO}"; bun install; bun run build`)
+    expect(o.started).toEqual([])
+  }
+})
+
+test('neither built and no sounds-app.path: the install text says where in the checkout to build', async () => {
+  for (const text of [null, '', '   \n']) {
+    const o = opener([], text)
+    expect(await o.open(CACHE_ROOT)).toBe(
+      "The app isn't installed yet. Run once, inside claude-mods\\sounds-app of your claude-mods checkout:\nbun install; bun run build",
+    )
+    expect(o.started).toEqual([])
+  }
+})
+
+test('half-built beside the plugin and no path file: the install text names that folder', async () => {
+  for (const present of [[`${APP}\\package.json`], [`${APP}\\package.json`, built(APP)[1]!]]) {
+    const o = opener(present)
+    expect(await o.open(ROOT)).toBe(`The app isn't installed yet. Run once:\ncd "${APP}"; bun install; bun run build`)
+    expect(o.started).toEqual([])
+  }
+})
+
+test("a quote in the app's path is doubled for PowerShell", async () => {
+  const o = opener(built("D:\\Sam's mods\\sounds-app"))
+  await o.open("D:\\Sam's mods\\sounds")
+  expect(o.started[0]![4]).toBe(
+    `Start-Process -FilePath 'D:\\Sam''s mods\\sounds-app\\node_modules\\electron\\dist\\electron.exe' -ArgumentList '"D:\\Sam''s mods\\sounds-app"'`,
+  )
+})
+
+test('a start that fails says so', async () => {
+  const text = await openSoundsApp(
+    async () => true,
+    async () => {
+      throw new Error('no cmd')
+    },
+    ROOT,
+    async () => null,
+    PATH_FILE,
+  )
+  expect(text).toBe('The sounds app could not start: no cmd')
+})
+
+test('sounds-app.path sits in the hooks folder', () => {
+  expect(P.appPath).toBe('C:\\Users\\admin\\.claude\\hooks\\sounds-app.path')
 })

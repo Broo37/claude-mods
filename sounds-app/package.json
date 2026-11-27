@@ -1,0 +1,19 @@
+{
+  "name": "sounds-app",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A window to set the sounds mod: every moment, what it is, and every clip playable",
+  "main": "dist/main.js",
+  "scripts": {
+    "postinstall": "bun node_modules/electron/install.js",
+    "test": "bun test",
+    "build": "bun build.ts",
+    "start": "electron .",
+    "smoke": "electron . --smoke",
+    "shortcut": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/shortcut.ps1"
+  },
+  "devDependencies": {
+    "@types/bun": "1.3.13",
+    "electron": "45.5.0"
+  }
+}
