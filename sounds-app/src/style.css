@@ -171,7 +171,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .key { margin-top: 2px; font-size: 13px; color: var(--soft); font-family: "Cascadia Mono", Consolas, monospace; }
 .detail-switch { display: flex; align-items: center; gap: 10px; flex: none; }
 .on-text { font-weight: 600; min-width: 9ch; }
-.when { font-size: 16px; line-height: 1.5; margin: 14px 0 14px; max-width: 70ch; }
+.when { font-size: 16px; line-height: 1.5; margin: 14px 0 14px; }
 .detail h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--soft); margin: 22px 0 8px; }
 
 .terminal {
@@ -184,7 +184,6 @@ main { flex: 1; display: flex; min-height: 0; }
   font-size: 13.5px;
   line-height: 1.55;
   overflow-x: auto;
-  max-width: 760px;
 }
 .line { white-space: pre; }
 .marker { color: var(--term-mark); font-weight: 700; }
@@ -265,7 +264,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .banner.ok { background: var(--accent-soft); }
 
 .mod-list { flex: 1; overflow-y: auto; padding: 16px 24px 24px; display: flex; flex-direction: column; gap: 14px; }
-.mod { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 18px 4px; max-width: 900px; }
+.mod { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 18px 4px; }
 .mod-name { font-size: 17px; margin: 10px 0 4px; display: flex; align-items: center; gap: 10px; }
 .mod.not-loaded { opacity: 0.6; }
 .off-tag { font-size: 12px; font-weight: 600; color: var(--soft); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; }
@@ -335,10 +334,9 @@ select:focus-visible, input.text:focus-visible, input.number:focus-visible { out
   white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 620px;
 }
 .cells { white-space: pre; font-family: "Cascadia Mono", Consolas, monospace; }
-.gallery { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 10px; max-width: 860px; }
+.gallery { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .look {
   display: flex;
   flex-direction: column;
@@ -356,3 +354,6 @@ select:focus-visible, input.text:focus-visible, input.number:focus-visible { out
 .look.chosen { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .look.chosen .look-name::before { content: "✓ "; color: var(--accent); }
 .look:hover:not(:disabled) { border-color: var(--accent); }
+.preview-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.looks { width: min(900px, 100%); }
+.looks .gallery { margin-top: 4px; }

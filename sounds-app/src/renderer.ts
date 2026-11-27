@@ -353,6 +353,8 @@ void startTabs({ sounds: () => api.view(), takeSounds: take, mods: () => mods.re
   // --focus <mod> (checks only): the picture shows that mod's section at the top.
   const focus = params.get('focus')
   if (isCheck && startTab === 'mods' && focus !== null) mods.focus(focus)
+  // --looks (checks only): the picture shows that mod's animations pop-up.
+  if (isCheck && startTab === 'mods' && params.get('looks') === '1') document.querySelector<HTMLButtonElement>('.see-looks')?.click()
   if (isCheck && startTab === 'mods' && params.get('review') === '1') await mods.openReview()
   api.ready(rows, sections)
 })
