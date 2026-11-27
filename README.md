@@ -17,7 +17,7 @@ Mods for [Claude Code](https://claude.com/claude-code): plugins of function hook
 | [`peer-box`](#-peer-box) | A light blue box around messages from your other Claude sessions, a quiet one around tool calls |
 | [`spinner`](#-spinner) | The working line as an animation, with your own wording |
 | [`rainbow-prompt`](#-rainbow-prompt) | Colors the prompt as you type, and secrets in red |
-| [`sounds`](#-sounds) | Mute, switch and pick every notification sound with /sound |
+| [`sounds`](#-sounds) | Mute, switch and pick every notification sound with /sound or its window |
 
 ## Install
 
@@ -155,6 +155,17 @@ Each card covers one mod: what it does, what to type and what you can set. Setti
   - `/sound mute` until you unmute, or `/sound mute 30m`, `1h`, `2h30m` for a meeting. `/sound unmute`.
   - `/sound on <moment>`, `/sound off <moment>`.
   - `/sound pick <moment>` asks which clip, three at a time. `/sound set <moment> <clip>`, `/sound test <moment>`.
+  - `/sound app`: opens the sounds window.
+- **The window:** every moment as a row with its switch, calm ones first and the busy ones grouped below. Pick one to read what it is and when it fires, with a picture of the terminal at that moment, then play any clip in the folder and "Use" the one you like. The top bar has the master switch, mute for 30m, 1h, 2h or until you unmute, and Unmute. It edits the same `sounds.json`, so a change counts at once, and a `/sound` change made while it is open is kept. It runs from this repo with Electron; set it up once:
+
+  ```
+  cd sounds-app
+  bun install
+  bun run build
+  bun run shortcut
+  ```
+
+  `bun run shortcut` puts a `Sounds` shortcut on the desktop, to open the window without Claude Code.
 - **Set:** `Sounds` (on): the master switch, the same as `/sound mute` and `/sound unmute`.
 - **Old hook lines:** sound lines from before the mod would play each sound twice. Claude Code doesn't let a mod write `settings.json`, so they come out with a script you run once. `/sound` tells you when any are left:
 

@@ -1,6 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-import { loadSounds, pathsOf, runSound, startUp } from './command'
+import { loadSounds, openSoundsApp, pathsOf, runSound, startUp } from './command'
 import type { Io, Paths } from './command'
 import { HOOKS, momentsFor } from './moments'
 import { parseSounds, showSounds } from './settings-file'
@@ -33,6 +33,18 @@ const ioOf = ($: EngineInterface, p: Paths): Io => ({
   play: key => runPlayer($, p, key, true),
   // The engine refuses a mod's write to settings.json: the script does it.
   syncHint: syncCommand($),
+  openApp: () =>
+    openSoundsApp(
+      path => $.fs.stat(path).then(
+        () => true,
+        () => false,
+      ),
+      argv =>
+        $.process.run(argv, { timeoutMs: 15_000 }).then(r => {
+          if (r.exitCode !== 0) throw new Error(r.stderr.trim() || `exit code ${r.exitCode}`)
+        }),
+      $.plugin.root,
+    ),
 })
 
 const runPlayer = ($: EngineInterface, p: Paths, key: string, isForced: boolean) =>
@@ -96,8 +108,8 @@ export const register: Register = on => {
     }
     await $.command.register({
       name: 'sound',
-      description: 'Sounds: mute for a while, switch moments on or off, pick and test clips',
-      argumentHint: '[list|mute [30m|1h]|unmute|on|off|pick|set|test] [moment] [clip]',
+      description: 'Sounds: mute for a while, switch moments on or off, pick and test clips, or open the sounds window (/sound app)',
+      argumentHint: '[list|mute [30m|1h]|unmute|on|off|pick|set|test|app] [moment] [clip]',
     })
     return result
   })

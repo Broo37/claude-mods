@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { pathsOf, pickClip, runSound, startUp } from '../hooks/command'
+import { appDirOf, openSoundsApp, pathsOf, pickClip, runSound, startUp } from '../hooks/command'
 import type { Io } from '../hooks/command'
 import { parseSounds, showSounds, defaults, withEvent } from '../hooks/settings-file'
 
@@ -233,4 +233,82 @@ test('list shows all 31 moments', async () => {
   expect(rows).toHaveLength(31)
   expect(rows[0]).toBe('○ question · Claude asks you a question · no clip')
   expect(rows[30]).toBe('○ message-shown · A message is shown · no clip · busy')
+})
+
+test('/sound app says what opening the window said', async () => {
+  const w = fake()
+  let opened = 0
+  const io: Io = {
+    ...w.io,
+    openApp: async () => {
+      opened += 1
+      return 'Opening the sounds app.'
+    },
+  }
+  expect(await runSound(io, P, 'app')).toBe('Opening the sounds app.')
+  expect(opened).toBe(1)
+})
+
+test('/sound app without a way to open it says so', async () => {
+  const w = fake()
+  expect(await runSound(w.io, P, 'app')).toBe('The sounds app opens from Claude Code only.')
+})
+
+const ROOT = 'D:/mods/claude-mods/sounds'
+const APP = 'D:\\mods\\claude-mods\\sounds-app'
+const EXE = `${APP}\\node_modules\\electron\\dist\\electron.exe`
+const MAIN = `${APP}\\dist\\main.js`
+
+test('the app sits beside the plugin folder', () => {
+  expect(appDirOf(ROOT)).toBe(APP)
+  expect(appDirOf('D:\\mods\\claude-mods\\sounds\\')).toBe(APP)
+})
+
+test('an app not installed or not built says the commands to do it, and starts nothing', async () => {
+  for (const present of [[MAIN], [EXE], []]) {
+    const started: string[][] = []
+    const text = await openSoundsApp(
+      async path => present.includes(path),
+      async argv => void started.push([...argv]),
+      ROOT,
+    )
+    expect(text).toBe(`The app isn't installed yet. Run once:\ncd "${APP}"; bun install; bun run build`)
+    expect(started).toEqual([])
+  }
+})
+
+test('an installed app starts detached through Start-Process', async () => {
+  const started: string[][] = []
+  const text = await openSoundsApp(
+    async () => true,
+    async argv => void started.push([...argv]),
+    ROOT,
+  )
+  expect(text).toBe('Opening the sounds app.')
+  expect(started).toEqual([
+    ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath '${EXE}' -ArgumentList '"${APP}"'`],
+  ])
+})
+
+test("a quote in the app's path is doubled for PowerShell", async () => {
+  const started: string[][] = []
+  await openSoundsApp(
+    async () => true,
+    async argv => void started.push([...argv]),
+    "D:\\Sam's mods\\sounds",
+  )
+  expect(started[0]![4]).toBe(
+    `Start-Process -FilePath 'D:\\Sam''s mods\\sounds-app\\node_modules\\electron\\dist\\electron.exe' -ArgumentList '"D:\\Sam''s mods\\sounds-app"'`,
+  )
+})
+
+test('a start that fails says so', async () => {
+  const text = await openSoundsApp(
+    async () => true,
+    async () => {
+      throw new Error('no cmd')
+    },
+    ROOT,
+  )
+  expect(text).toBe('The sounds app could not start: no cmd')
 })

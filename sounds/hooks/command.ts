@@ -23,6 +23,8 @@ export type Io = {
    * it): the command that does it instead, to tell the user.
    */
   syncHint?: string
+  /** Opens the sounds window (sounds-app); what to tell the user. */
+  openApp?(): Promise<string>
 }
 
 export type Paths = { hooksDir: string; player: string; sounds: string; muted: string; settings: string; backup: string }
@@ -38,6 +40,42 @@ export function pathsOf(home: string, configDir: string): Paths {
     settings,
     backup: `${settings}.sounds-backup`,
   }
+}
+
+// The sounds window lives beside the plugin folder, in sounds-app.
+export function appDirOf(pluginRoot: string): string {
+  const root = pluginRoot.replace(/\//g, '\\').replace(/\\+$/, '')
+  return `${root.slice(0, root.lastIndexOf('\\'))}\\sounds-app`
+}
+
+const psQuoted = (text: string) => `'${text.replace(/'/g, "''")}'`
+
+// Opens the window when it is installed and built, detached so it outlives
+// the command; otherwise says the commands that set it up. Start-Process, not
+// `cmd /c start`: a process started by cmd inherits the command's output
+// pipes, and the engine would wait on them until its timeout.
+export async function openSoundsApp(
+  exists: (path: string) => Promise<boolean>,
+  run: (argv: readonly string[]) => Promise<void>,
+  pluginRoot: string,
+): Promise<string> {
+  const dir = appDirOf(pluginRoot)
+  const electron = `${dir}\\node_modules\\electron\\dist\\electron.exe`
+  if (!(await exists(electron)) || !(await exists(`${dir}\\dist\\main.js`))) {
+    return `The app isn't installed yet. Run once:\ncd "${dir}"; bun install; bun run build`
+  }
+  try {
+    await run([
+      'powershell.exe',
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `Start-Process -FilePath ${psQuoted(electron)} -ArgumentList ${psQuoted(`"${dir}"`)}`,
+    ])
+  } catch (error) {
+    return `The sounds app could not start: ${error instanceof Error ? error.message : String(error)}`
+  }
+  return 'Opening the sounds app.'
 }
 
 const MORE = 'More clips'
@@ -170,7 +208,7 @@ const clipsIn = async (io: Io, folder: string) =>
 const noMoment = (key: string) => `No moment called "${key}". /sound list shows them all.`
 
 const USAGE =
-  '/sound · /sound list · /sound mute [30m|1h] · /sound unmute · /sound on|off <moment> · /sound pick <moment> · /sound set <moment> <clip> · /sound test <moment>'
+  '/sound · /sound list · /sound mute [30m|1h] · /sound unmute · /sound on|off <moment> · /sound pick <moment> · /sound set <moment> <clip> · /sound test <moment> · /sound app'
 
 async function status(io: Io, p: Paths, s: Sounds): Promise<string> {
   const now = io.now()
@@ -234,6 +272,8 @@ export async function runSound(io: Io, p: Paths, args: string): Promise<string> 
       await saveSounds(io, p, { ...s, enabled: true, mutedUntil: null })
       if (await io.exists(p.muted)) await io.remove(p.muted)
       return 'Sounds are back on.'
+    case 'app':
+      return io.openApp === undefined ? 'The sounds app opens from Claude Code only.' : io.openApp()
   }
 
   const e = eventOf(key)
