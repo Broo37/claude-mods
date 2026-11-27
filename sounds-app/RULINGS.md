@@ -30,3 +30,7 @@ tools left a gap.
 - Ruling: while `sounds.json` can't be read, the window keeps showing the settings it last saw, locked, behind the banner (only a window that never read it shows the defaults); every control is off as for a bad file, but there is no Reset; the clip protocol answers 404 — main's view then holds the defaults, which are not the user's, and nothing should be edited or previewed from them — cost if wrong: Play is off for the second or so the file stays busy.
 - Ruling: Reset is refused while the file can't be read, like every change — a reset writes too — cost if wrong: none; the banner says it is retrying.
 - Ruling: the store's reads take an optional `read` (`ReadFile`, throwing as fs.readFile does) as their last argument, for the EBUSY tests; the app passes none — cost if wrong: none.
+
+## Mod settings tab
+
+- Ruling: the catalog skips a `userConfig` entry whose type is not `boolean`, `string` or `number` (Claude Code also knows `directory` and `file`), and a mod left with no option is left out like one without `userConfig` — the spec names a control only for those three types; none of our mods uses another — cost if wrong: such an option would not show until a control is added for it.
