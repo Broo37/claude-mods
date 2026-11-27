@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -408,4 +408,25 @@ test('the backup holds the raw bytes of the file replaced', async () => {
   await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
   expect((await applyReviewed(NOW)).applied).toEqual(['team'])
   expect(new Uint8Array(await readFile(`${team}.mods-backup-20261127-140509`))).toEqual(bytes)
+})
+
+test('Personal and Team pointing at the same settings file: both refused, nothing written', async () => {
+  // .claude-personal is a junction to .claude: one file under two names.
+  await rm(join(home, '.claude-personal'), { recursive: true, force: true })
+  await symlink(join(home, '.claude'), join(home, '.claude-personal'), 'junction')
+  await stage(staging, 'personal', 'deck@inline', 'motion', false, true)
+  await stage(staging, 'team', 'deck@claude-mods', 'motion', false, true)
+  const before = await readFile(team, 'utf8')
+  const r = await review(accounts, catalog, await readStaging(staging))
+  const same = 'Personal and Team point at the same settings file'
+  expect(r.problems).toEqual([
+    { account: 'personal', reason: same },
+    { account: 'team', reason: same },
+  ])
+  expect(r.snapshot).toEqual({})
+  const forced = { personal: { 'deck@inline': { motion: false } }, team: { 'deck@claude-mods': { motion: false } } }
+  const done = await applyAll(accounts, catalog, staging, forced, NOW)
+  expect(done).toEqual({ applied: [], problems: [{ account: 'personal', reason: same }, { account: 'team', reason: same }] })
+  expect(await readFile(team, 'utf8')).toBe(before)
+  expect(await backupsIn(team)).toEqual([])
 })

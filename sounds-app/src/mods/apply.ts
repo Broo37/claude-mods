@@ -1,5 +1,5 @@
-import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import { isRetryableRename, RENAME_TRIES, renamePause, tempPathFor, writeWhole } from '../store'
 import { ACCOUNT_IDS } from './accounts'
@@ -31,6 +31,20 @@ export type Problem = { account: AccountId; reason: string }
 export type Snapshot = Partial<Staged>
 
 export const MOVED = 'the changes moved since review, review again'
+export const SAME_FILE = 'Personal and Team point at the same settings file'
+
+// The accounts whose settings.json is, through a link or junction, the same
+// file as another account's: neither may be written, as one would undo or
+// mix with the other. A path that doesn't resolve counts as itself.
+async function sharingAFile(accounts: Account[]): Promise<Set<AccountId>> {
+  const real = await Promise.all(accounts.map(a => realpath(a.settingsPath).catch(() => resolve(a.settingsPath))))
+  const key = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p)
+  const shared = new Set<AccountId>()
+  accounts.forEach((a, i) => {
+    if (real.some((p, j) => j !== i && key(p) === key(real[i]!))) shared.add(a.id)
+  })
+  return shared
+}
 
 /** A snapshot as the window sent it back, or null when it isn't one. */
 export function snapshotOf(raw: unknown): Snapshot | null {
@@ -227,6 +241,7 @@ export async function review(accounts: Account[], catalog: ModSpec[], staged: St
   const rows: ChangeRow[] = []
   const problems: Problem[] = []
   const snapshot: Snapshot = {}
+  const shared = await sharingAFile(accounts)
   for (const account of accounts) {
     const entries = entriesOf(account, catalog, staged)
     if (entries.length === 0) continue
@@ -238,7 +253,7 @@ export async function review(accounts: Account[], catalog: ModSpec[], staged: St
     } catch {
       settings = undefined
     }
-    const { problem } = planFor(raw, entries)
+    const problem = shared.has(account.id) ? SAME_FILE : planFor(raw, entries).problem
     for (const e of entries) {
       rows.push({ account: account.id, mod: e.mod?.name ?? e.key, option: e.option, from: currentValue(settings, e.key, e.option, e.spec), to: e.value })
     }
@@ -341,9 +356,14 @@ export async function applyAll(
   const moved = accounts.filter(a => snapshot[a.id] !== undefined && !same(snapshot[a.id], staged[a.id]))
   if (moved.length > 0) return { applied, problems: moved.map(a => ({ account: a.id, reason: MOVED })) }
   const written: { account: AccountId; entries: Entry[] }[] = []
+  const shared = await sharingAFile(accounts)
   for (const account of accounts) {
     const entries = entriesOf(account, catalog, snapshot)
     if (entries.length === 0) continue
+    if (shared.has(account.id)) {
+      problems.push({ account: account.id, reason: SAME_FILE })
+      continue
+    }
     try {
       const problem = await applyAccount(account, entries, now, io)
       if (problem === null) {
