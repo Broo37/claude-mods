@@ -227,6 +227,6 @@ The scripts under `status-band/tools` and `rainbow-prompt/tools` start a real se
 
 ## Credits
 
-- The palette, gradients and wording of `status-band` are ported from [Awesome Statusline](https://github.com/AwesomeJun/CC-statusline) by AwesomeJun (MIT, see `status-band/LICENSE-awesome-statusline.txt`).
+- The palette, gradients and wording of `status-band` are ported from [Awesome Statusline](https://github.com/awesomezun/claude-statusline) by awesomezun (MIT, see `status-band/LICENSE-awesome-statusline.txt`).
 - Clawd's glyphs, eye shapes, animations and clouds, the `/usage` parsing and where the PC checks look in `clawd-mods` are ported from [clawd-usage-winwidget](https://github.com/Enhed/clawd-usage-winwidget) by Venger Sergey (MIT, see `clawd-mods/LICENSE`).
 - The frames of the `smiley` animation of `spinner` are carried over from a spinner set up in [tweakcc](https://github.com/Piebald-AI/tweakcc).
